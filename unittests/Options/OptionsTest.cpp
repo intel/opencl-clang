@@ -69,10 +69,12 @@ TEST(Options, OptTableParsesOptionsStartingWithPrefixChars) {
 }
 
 TEST(Options, OptTableParsesWarningOptions) {
-  const char *Args[] = {"-Werror", "-Wno-error=foo", "-w"};
+  // A bare -W doesn't take the next argument.
+  const char *Args[] = {"-W", "-Werror", "-Wno-error=foo", "-w"};
   opt::InputArgList ParsedArgs = parse(Args);
   EXPECT_TRUE(ParsedArgs.hasArg(OPT_Werror));
-  EXPECT_EQ(ParsedArgs.getLastArgValue(OPT_W_Joined), "no-error=foo");
+  EXPECT_EQ(ParsedArgs.getAllArgValues(OPT_W_Joined),
+            (std::vector<std::string>{"", "no-error=foo"}));
   EXPECT_TRUE(ParsedArgs.hasArg(OPT_w));
 }
 
