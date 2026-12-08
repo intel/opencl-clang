@@ -57,6 +57,7 @@ TEST(OptionParser, DefaultArgs) {
   EXPECT_TRUE(containsPair(Args, "-x", "cl"));
   EXPECT_TRUE(containsPair(Args, "-triple", OPENCL_CLANG_NATIVE_TRIPLE));
   EXPECT_TRUE(containsPair(Args, "-isystem", "/mock-include/opencl-clang/"));
+  EXPECT_TRUE(contains(Args, "-fdeclare-opencl-builtins"));
   EXPECT_TRUE(contains(Args, "-finclude-default-header"));
   EXPECT_TRUE(contains(Args, "-cl-kernel-arg-info"));
   EXPECT_TRUE(contains(Args, "-fno-caret-diagnostics"));
@@ -174,6 +175,17 @@ TEST(OptionParser, MadEnableIsAcceptedButNotForwarded) {
   OptionParser Parser("120");
   ASSERT_TRUE(Parser.process("-cl-mad-enable", ""));
   EXPECT_FALSE(contains(Parser.getCCArgs(), "-cl-mad-enable"));
+}
+
+// Without -fdeclare-opencl-builtins, clang includes the full opencl-c.h for
+// -finclude-default-header.
+TEST(OptionParser, NoDeclareBuiltins) {
+  OptionParser Parser("120");
+  ASSERT_TRUE(Parser.process("-cl-no-declare-builtins", ""));
+  auto &Args = Parser.getCCArgs();
+  EXPECT_FALSE(contains(Args, "-fdeclare-opencl-builtins"));
+  EXPECT_TRUE(contains(Args, "-finclude-default-header"));
+  EXPECT_FALSE(contains(Args, "-cl-no-declare-builtins"));
 }
 
 TEST(OptionParser, DenormsAreZero) {
