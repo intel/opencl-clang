@@ -57,7 +57,7 @@ TEST(OptionParser, DefaultArgs) {
   EXPECT_TRUE(containsPair(Args, "-x", "cl"));
   EXPECT_TRUE(containsPair(Args, "-triple", OPENCL_CLANG_NATIVE_TRIPLE));
   EXPECT_TRUE(containsPair(Args, "-isystem", "/mock-include/opencl-clang/"));
-  EXPECT_TRUE(containsPair(Args, "-include", "opencl-c.h"));
+  EXPECT_TRUE(contains(Args, "-finclude-default-header"));
   EXPECT_TRUE(contains(Args, "-cl-kernel-arg-info"));
   EXPECT_TRUE(contains(Args, "-fno-caret-diagnostics"));
   EXPECT_TRUE(contains(Args, "-disable-llvm-passes"));
