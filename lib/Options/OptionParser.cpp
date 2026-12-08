@@ -111,6 +111,9 @@ bool OptionParser::process(const char *Options, const char *OptionsEx) {
 
   initDefaultOCLArgs();
 
+  if (!ParsedArgs.hasArg(OPT_cl_no_declare_builtins))
+    CCArgs.emplace_back("-fdeclare-opencl-builtins");
+
   // Add the extended options verbatim.
   SmallVector<const char *> ArgsEx;
   tokenizeCommandLine(OptionsEx, Helper.getSaver(), ArgsEx, " \t", '"',
@@ -180,6 +183,9 @@ void OptionParser::handleOption(const opt::Arg *A,
   case OPT_cl_unsafe_math_optimizations:
   case OPT_cl_finite_math_only:
     CCArgs.emplace_back(A->getAsString(ParsedArgs));
+    break;
+  case OPT_cl_no_declare_builtins:
+    // Handled in process(): suppresses -fdeclare-opencl-builtins.
     break;
   case OPT_cl_mad_enable:
     // Not forwarded: cc1 rejects it since llvm/llvm-project#244661.
@@ -269,8 +275,7 @@ void OptionParser::initDefaultOCLArgs() {
   CCArgs.emplace_back("-isystem");
   CCArgs.emplace_back(Headers.getIncludePath());
 
-  CCArgs.emplace_back("-include");
-  CCArgs.emplace_back("opencl-c.h");
+  CCArgs.emplace_back("-finclude-default-header");
 
   // Don't optimize in the frontend
   // clang defaults to -O0, and in that mode, does not produce IR that is
