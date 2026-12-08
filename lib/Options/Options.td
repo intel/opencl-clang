@@ -119,6 +119,14 @@ def cl_kernel_arg_info: CLFlag<"kernel-arg-info">,
            "program executable.">;
 
 //===----------------------------------------------------------------------===//
+// opencl-clang specific options
+//===----------------------------------------------------------------------===//
+def cl_no_declare_builtins : CLFlag<"no-declare-builtins">,
+  HelpText<"Parse the full opencl-c.h instead of declaring the OpenCL "
+           "builtins lazily from OpenCLBuiltins.td "
+           "(-fdeclare-opencl-builtins, the default).">;
+
+//===----------------------------------------------------------------------===//
 // 5.8.7.3. SPIR Compilation Options
 //===----------------------------------------------------------------------===//
 def spir_std : Joined<["-"], "spir-std=">, Values<"1.0,1.2">,
