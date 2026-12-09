@@ -172,7 +172,6 @@ void OptionParser::handleOption(const opt::Arg *A,
   case OPT_I:
   case OPT_Werror:
   case OPT_W_Joined:
-  case OPT_W_Separate:
   case OPT_cl_single_precision_constant:
   case OPT_cl_fp32_correctly_rounded_divide_sqrt:
   case OPT_cl_mad_enable:
