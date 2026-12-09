@@ -149,8 +149,9 @@ TEST(OptionParser, PreprocessorOptionsAreForwarded) {
 
 TEST(OptionParser, WarningOptionsAreForwarded) {
   OptionParser Parser("120");
-  ASSERT_TRUE(Parser.process("-w -Werror -Wno-error=foo", ""));
+  ASSERT_TRUE(Parser.process("-W -w -Werror -Wno-error=foo", ""));
   auto &Args = Parser.getCCArgs();
+  EXPECT_TRUE(contains(Args, "-W"));
   EXPECT_TRUE(contains(Args, "-w"));
   EXPECT_TRUE(contains(Args, "-Werror"));
   EXPECT_TRUE(contains(Args, "-Wno-error=foo"));

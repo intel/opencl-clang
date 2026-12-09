@@ -102,7 +102,6 @@ def cl_fast_relaxed_math: CLFlag<"fast-relaxed-math">,
 def w : Flag<["-"], "w">, HelpText<"Suppress all warnings.">;
 def Werror : Flag<["-"], "Werror">, HelpText<"Treat warnings as errors.">;
 def W_Joined : Joined<["-"], "W">, HelpText<"Enable/disable warning flags.">;
-def W_Separate : Separate<["-"], "W">;
 
 //===----------------------------------------------------------------------===//
 // 5.8.6.5. Options Controlling the OpenCL C Version
