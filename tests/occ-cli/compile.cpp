@@ -22,6 +22,7 @@ to any intellectual property rights is granted herein.
 #include "main.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <memory>
@@ -264,9 +265,42 @@ int compile(const vector<string> &args) {
   return 0;
 }
 
-int checkCompileOptions(const vector<string>& args) {
-  cout << "Not implemented yet" << endl;
-  return 0;
+// Prints "valid" or "invalid: <unknown options>" for the options given by
+// --cl-options=, and returns 0 if they are valid. --unknown-size= sets the size
+// of the buffer for the unknown options (default 256), --unknown-size=null
+// passes a null buffer.
+int checkCompileOptions(const vector<string> &args) {
+  string cl_options;
+  size_t unknown_size = 256;
+  bool null_buffer = false;
+  for (const auto &arg : args) {
+    if (arg.find("--cl-options=") == 0)
+      cl_options = arg.substr(strlen("--cl-options="));
+    else if (arg == "--unknown-size=null")
+      null_buffer = true;
+    else if (arg.find("--unknown-size=") == 0)
+      unknown_size = strtoul(arg.c_str() + strlen("--unknown-size="), NULL, 10);
+  }
+
+  vector<char> unknown(unknown_size + 1, '#');
+  bool valid = CheckCompileOptions(
+      cl_options.c_str(), null_buffer ? NULL : unknown.data(), unknown_size);
+  if (valid) {
+    cout << "valid" << endl;
+    return 0;
+  }
+  if (null_buffer) {
+    cout << "invalid" << endl;
+    return 1;
+  }
+  // The guard byte after the buffer must be untouched.
+  if (unknown[unknown_size] != '#') {
+    cerr << "ERROR: buffer overflow" << endl;
+    return -1;
+  }
+  auto end = find(unknown.begin(), unknown.begin() + unknown_size, '\0');
+  cout << "invalid: '" << string(unknown.begin(), end) << "'" << endl;
+  return 1;
 }
 
 void printCompileUsage(const string &executable) {
