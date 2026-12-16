@@ -19,11 +19,11 @@ to any intellectual property rights is granted herein.
 #ifndef _MAIN_
 #define _MAIN_
 
-#include <string>
-#include <vector>
+#include "llvm/Support/CommandLine.h"
 
-int checkCompileOptions(const std::vector<std::string>& args);
-int checkLinkOptions(const std::vector<std::string>& args);
-int compile(const std::vector<std::string>& args);
+llvm::cl::OptionCategory &getOccCliCategory();
+
+int checkCompileOptions();
+int compile();
 
 #endif // _MAIN_
