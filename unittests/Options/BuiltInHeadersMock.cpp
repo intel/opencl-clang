@@ -16,29 +16,15 @@
 
 // A lightweight test double for opencl-clang/BuiltInHeaders.h, used in place
 // of lib/BuiltInHeaders.cpp (and its embedded headers dependency) so that
-// tests exercising OptionParser do not need to link the real embedded OpenCL
-// header blobs.
+// tests exercising the option parser do not need to link the real embedded
+// OpenCL header blobs.
 //
-// BuiltInHeaders::get()/getIncludePath()/getFileSystem() are ordinary (non-
-// virtual) member functions declared in BuiltInHeaders.h and defined out of
-// line, so this translation unit provides an alternate definition of those
-// symbols instead of the real one -- a link-seam mock. Only one of the two
-// definitions (real or mock) may ever be linked into a given binary.
+// getBuiltInHeadersPath() is an ordinary function declared in
+// BuiltInHeaders.h and defined out of line, so this translation unit provides
+// an alternate definition of it instead of the real one -- a link-seam mock.
+// Only one of the two definitions (real or mock) may ever be linked into a
+// given binary.
 
 #include "opencl-clang/BuiltInHeaders.h"
 
-using namespace llvm;
-
-const BuiltInHeaders &BuiltInHeaders::get() {
-  static const BuiltInHeaders Instance;
-  return Instance;
-}
-
-const char *BuiltInHeaders::getIncludePath() const {
-  return "/mock-include/opencl-clang/";
-}
-
-IntrusiveRefCntPtr<vfs::OverlayFileSystem>
-BuiltInHeaders::getFileSystem() const {
-  return makeIntrusiveRefCnt<vfs::OverlayFileSystem>(vfs::getRealFileSystem());
-}
+const char *getBuiltInHeadersPath() { return "/mock-include/opencl-clang/"; }
