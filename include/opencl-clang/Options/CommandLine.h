@@ -45,8 +45,7 @@
 ///               Default is backslash. The null character disables escaping.
 ///
 /// \note Tokens are appended to OutArgs, which is not cleared by this function.
-/// \note An empty token is produced for an empty quoted section ("") that is
-///       followed by a delimiter.
+/// \note An empty token is produced for an empty quoted section ("").
 void tokenizeCommandLine(llvm::StringRef Data, llvm::StringSaver &Saver,
                          llvm::SmallVectorImpl<const char *> &OutArgs,
                          llvm::StringRef Delimiters = " \t", char Quote = '"',
