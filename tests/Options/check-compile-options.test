@@ -1,0 +1,23 @@
+// RUN: %occ-cli --method=CheckCompileOptions "--cl-options=-cl-std=CL3.1 -cl-mad-enable -D FOO -I /inc -spir-std=1.2 -s \"\"" | FileCheck --check-prefix=VALID %s
+// VALID: valid
+
+// Unknown options and unsupported values are reported.
+// RUN: not %occ-cli --method=CheckCompileOptions "--cl-options=-cl-mad-enable -foo -cl-std=CL1.3 -bar" | FileCheck --check-prefix=UNKNOWN %s
+// UNKNOWN: invalid: '-foo -cl-std=CL1.3 -bar '
+
+// RUN: not %occ-cli --method=CheckCompileOptions "--cl-options=-cl-mad-enable input.cl" | FileCheck --check-prefix=INPUT %s
+// INPUT: invalid: 'input.cl '
+
+// RUN: not %occ-cli --method=CheckCompileOptions "--cl-options=-cl-mad-enable -s" | FileCheck --check-prefix=MISSING %s
+// MISSING: invalid: '-s'
+
+// The report is truncated to the buffer size.
+// RUN: not %occ-cli --method=CheckCompileOptions "--cl-options=-foobar" --unknown-size=5 | FileCheck --check-prefix=TRUNC %s
+// TRUNC: invalid: '-foo'
+
+// A buffer of size 0, or a null one, isn't written to.
+// RUN: not %occ-cli --method=CheckCompileOptions "--cl-options=-foobar" --unknown-size=0 | FileCheck --check-prefix=EMPTY %s
+// EMPTY: invalid: ''
+// RUN: not %occ-cli --method=CheckCompileOptions "--cl-options=-foobar" --unknown-size=null | FileCheck --check-prefix=NULL %s
+// RUN: not %occ-cli --method=CheckCompileOptions "--cl-options=-foobar input.cl -s" --unknown-size=null | FileCheck --check-prefix=NULL %s
+// NULL: invalid{{$}}
