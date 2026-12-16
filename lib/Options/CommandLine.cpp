@@ -27,6 +27,7 @@ void tokenizeCommandLine(StringRef Data, StringSaver &Saver,
   const size_t End = Data.size();
 
   bool InQuote = false;
+  bool HasToken = false;
   SmallString<128> Token;
 
   while (Pos < End) {
@@ -37,6 +38,7 @@ void tokenizeCommandLine(StringRef Data, StringSaver &Saver,
       if ((Quote != '\0' && Next == Quote) || Next == Escape ||
           Delimiters.contains(Next)) {
         Token.push_back(Next);
+        HasToken = true;
         Pos += 2;
         continue;
       }
@@ -44,21 +46,24 @@ void tokenizeCommandLine(StringRef Data, StringSaver &Saver,
 
     if (Quote != '\0' && C == Quote) {
       InQuote = !InQuote;
+      HasToken = true;
     } else if (Delimiters.contains(C)) {
       if (InQuote) {
         Token.push_back(C);
       } else {
         OutArgs.push_back(Saver.save(Token.str()).data());
         Token.clear();
+        HasToken = false;
         Pos = Data.find_first_not_of(Delimiters, Pos);
         continue;
       }
     } else {
       Token.push_back(C);
+      HasToken = true;
     }
     ++Pos;
   }
 
-  if (!Token.empty())
+  if (HasToken)
     OutArgs.push_back(Saver.save(Token.str()).data());
 }
