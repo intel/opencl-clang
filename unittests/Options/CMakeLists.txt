@@ -15,7 +15,7 @@ add_opencl_clang_unittest(OpenCLClangOptionsTests
   OptionsTest.cpp
   OptionParserTest.cpp
 
-  # OptionParser::process() reaches into BuiltInHeaders for the default
+  # parseCompileOptions() reaches into BuiltInHeaders for the default
   # include search path. Rather than linking the real implementation (and
   # its embedded headers dependency), provide a lightweight mock definition
   # of BuiltInHeaders' functions.
