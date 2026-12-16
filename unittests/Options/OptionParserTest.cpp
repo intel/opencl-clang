@@ -14,7 +14,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-// Unit tests for OptionParser (opencl-clang/Options/OptionParser.h): the
+// Unit tests for the option parser (opencl-clang/Options/OptionParser.h): the
 // translation of the OpenCL build options into the Clang frontend arguments,
 // and the validation of the application supplied options.
 
@@ -24,6 +24,7 @@
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/ADT/Twine.h"
 #include "gtest/gtest.h"
 
 using namespace llvm;
@@ -49,9 +50,9 @@ bool containsPair(const ArgsT &Args, StringRef Arg, StringRef Value) {
 // ---------------------------------------------------------------------------
 
 TEST(OptionParser, DefaultArgs) {
-  OptionParser Parser("120");
-  ASSERT_TRUE(Parser.process("", ""));
-  auto &Args = Parser.getCCArgs();
+  CompileOptions Opts;
+  ASSERT_TRUE(parseCompileOptions("", "", "120", Opts));
+  auto &Args = Opts.CCArgs;
 
   EXPECT_TRUE(containsPair(Args, "-D", "__OPENCL_VERSION__=120"));
   EXPECT_TRUE(containsPair(Args, "-x", "cl"));
@@ -68,25 +69,25 @@ TEST(OptionParser, DefaultArgs) {
   EXPECT_TRUE(contains(Args, "-cl-std=CL1.2"));
   EXPECT_TRUE(contains(Args, "-cl-ext=-all"));
 
-  EXPECT_FALSE(Parser.hasEmitSPIRV());
-  EXPECT_FALSE(Parser.hasOptDisable());
-  EXPECT_FALSE(Parser.hasSPIRVExt());
+  EXPECT_FALSE(Opts.EmitSPIRV);
+  EXPECT_FALSE(Opts.OptDisable);
+  EXPECT_FALSE(Opts.HasSPIRVExt);
 }
 
 TEST(OptionParser, SourceNameIsTheLastArgument) {
-  OptionParser Parser("120");
-  ASSERT_TRUE(Parser.process("", "-DFOO"));
-  ASSERT_FALSE(Parser.getCCArgs().empty());
-  EXPECT_EQ(Parser.getCCArgs().back(), Parser.getSourceName());
+  CompileOptions Opts;
+  ASSERT_TRUE(parseCompileOptions("", "-DFOO", "120", Opts));
+  ASSERT_FALSE(Opts.CCArgs.empty());
+  EXPECT_EQ(Opts.CCArgs.back(), Opts.SourceName);
 }
 
 TEST(OptionParser, SourceNamesAreUnique) {
-  OptionParser Parser1("120");
-  OptionParser Parser2("120");
-  ASSERT_TRUE(Parser1.process("", ""));
-  ASSERT_TRUE(Parser2.process("", ""));
-  EXPECT_FALSE(Parser1.getSourceName().empty());
-  EXPECT_NE(Parser1.getSourceName(), Parser2.getSourceName());
+  CompileOptions Opts1;
+  CompileOptions Opts2;
+  ASSERT_TRUE(parseCompileOptions("", "", "120", Opts1));
+  ASSERT_TRUE(parseCompileOptions("", "", "120", Opts2));
+  EXPECT_FALSE(Opts1.SourceName.empty());
+  EXPECT_NE(Opts1.SourceName, Opts2.SourceName);
 }
 
 // ---------------------------------------------------------------------------
@@ -96,12 +97,12 @@ TEST(OptionParser, SourceNamesAreUnique) {
 TEST(OptionParser, SupportedClStdIsForwarded) {
   for (StringRef Std : {"CL1.1", "CL1.2", "CL2.0", "CL3.0", "CL3.1", "CLC++",
                         "CLC++1.0", "CLC++2021"}) {
-    OptionParser Parser("300");
+    CompileOptions Opts;
     std::string Opt = ("-cl-std=" + Std).str();
-    ASSERT_TRUE(Parser.process(Opt.c_str(), "")) << Opt;
-    EXPECT_EQ(llvm::count(Parser.getCCArgs(), Opt), 1u) << Opt;
+    ASSERT_TRUE(parseCompileOptions(Opt.c_str(), "", "300", Opts)) << Opt;
+    EXPECT_EQ(llvm::count(Opts.CCArgs, Opt), 1u) << Opt;
     EXPECT_EQ(
-        llvm::count_if(Parser.getCCArgs(),
+        llvm::count_if(Opts.CCArgs,
                        [](StringRef Arg) { return Arg.find("-cl-std=") == 0; }),
         1)
         << Opt;
@@ -110,17 +111,17 @@ TEST(OptionParser, SupportedClStdIsForwarded) {
 
 TEST(OptionParser, UnsupportedClStdIsIgnored) {
   for (const char *Opt : {"-cl-std=CL1.0", "-cl-std=CL1.3"}) {
-    OptionParser Parser("120");
-    ASSERT_TRUE(Parser.process(Opt, "")) << Opt;
-    EXPECT_FALSE(contains(Parser.getCCArgs(), Opt)) << Opt;
-    EXPECT_TRUE(contains(Parser.getCCArgs(), "-cl-std=CL1.2")) << Opt;
+    CompileOptions Opts;
+    ASSERT_TRUE(parseCompileOptions(Opt, "", "120", Opts)) << Opt;
+    EXPECT_FALSE(contains(Opts.CCArgs, Opt)) << Opt;
+    EXPECT_TRUE(contains(Opts.CCArgs, "-cl-std=CL1.2")) << Opt;
   }
 }
 
 TEST(OptionParser, CppForOpenCLDisablesGNU89Inline) {
-  OptionParser Parser("300");
-  ASSERT_TRUE(Parser.process("-cl-std=CLC++2021", ""));
-  EXPECT_FALSE(contains(Parser.getCCArgs(), "-fgnu89-inline"));
+  CompileOptions Opts;
+  ASSERT_TRUE(parseCompileOptions("-cl-std=CLC++2021", "", "300", Opts));
+  EXPECT_FALSE(contains(Opts.CCArgs, "-fgnu89-inline"));
 }
 
 // ---------------------------------------------------------------------------
@@ -128,13 +129,14 @@ TEST(OptionParser, CppForOpenCLDisablesGNU89Inline) {
 // ---------------------------------------------------------------------------
 
 TEST(OptionParser, UnknownOptionsAreIgnored) {
-  // Unknown / target-specific backend options must not fail process(): they
-  // are silently ignored so they can be consumed elsewhere.
-  OptionParser Parser("120");
-  ASSERT_TRUE(Parser.process(
-      "-cl-intel-256-GRF-per-thread -pch-cpu -cl-ext=+cl_khr_fp64 input.cl",
-      ""));
-  auto &Args = Parser.getCCArgs();
+  // Unknown / target-specific backend options must not fail
+  // parseCompileOptions(): they are silently ignored so they can be consumed
+  // elsewhere.
+  CompileOptions Opts;
+  ASSERT_TRUE(parseCompileOptions(
+      "-cl-intel-256-GRF-per-thread -pch-cpu -cl-ext=+cl_khr_fp64 input.cl", "",
+      "120", Opts));
+  auto &Args = Opts.CCArgs;
   EXPECT_FALSE(contains(Args, "-cl-intel-256-GRF-per-thread"));
   EXPECT_FALSE(contains(Args, "-pch-cpu"));
   EXPECT_FALSE(contains(Args, "-cl-ext=+cl_khr_fp64"));
@@ -142,10 +144,10 @@ TEST(OptionParser, UnknownOptionsAreIgnored) {
 }
 
 TEST(OptionParser, PreprocessorOptionsAreForwarded) {
-  OptionParser Parser("120");
-  ASSERT_TRUE(
-      Parser.process(R"(-D FOO=1 -DBAR -D"BAZ=a b" -I /inc -I/inc2)", ""));
-  auto &Args = Parser.getCCArgs();
+  CompileOptions Opts;
+  ASSERT_TRUE(parseCompileOptions(
+      R"(-D FOO=1 -DBAR -D"BAZ=a b" -I /inc -I/inc2)", "", "120", Opts));
+  auto &Args = Opts.CCArgs;
   EXPECT_TRUE(contains(Args, "-DFOO=1"));
   EXPECT_TRUE(contains(Args, "-DBAR"));
   EXPECT_TRUE(contains(Args, "-DBAZ=a b"));
@@ -154,9 +156,10 @@ TEST(OptionParser, PreprocessorOptionsAreForwarded) {
 }
 
 TEST(OptionParser, WarningOptionsAreForwarded) {
-  OptionParser Parser("120");
-  ASSERT_TRUE(Parser.process("-w -Werror -Wno-error=foo", ""));
-  auto &Args = Parser.getCCArgs();
+  CompileOptions Opts;
+  ASSERT_TRUE(
+      parseCompileOptions("-w -Werror -Wno-error=foo", "", "120", Opts));
+  auto &Args = Opts.CCArgs;
   EXPECT_TRUE(contains(Args, "-w"));
   EXPECT_TRUE(contains(Args, "-Werror"));
   // Only -w and -Werror are supported, the other -W options are ignored.
@@ -164,13 +167,13 @@ TEST(OptionParser, WarningOptionsAreForwarded) {
 }
 
 TEST(OptionParser, MathOptionsAreForwarded) {
-  OptionParser Parser("120");
-  ASSERT_TRUE(Parser.process(
+  CompileOptions Opts;
+  ASSERT_TRUE(parseCompileOptions(
       "-cl-single-precision-constant -cl-fp32-correctly-rounded-divide-sqrt "
       "-cl-mad-enable -cl-no-signed-zeros -cl-unsafe-math-optimizations "
       "-cl-finite-math-only -cl-uniform-work-group-size",
-      ""));
-  auto &Args = Parser.getCCArgs();
+      "", "120", Opts));
+  auto &Args = Opts.CCArgs;
   for (StringRef Opt :
        {"-cl-single-precision-constant",
         "-cl-fp32-correctly-rounded-divide-sqrt", "-cl-mad-enable",
@@ -181,71 +184,71 @@ TEST(OptionParser, MathOptionsAreForwarded) {
 }
 
 TEST(OptionParser, DenormsAreZero) {
-  OptionParser Parser("120");
-  ASSERT_TRUE(Parser.process("-cl-denorms-are-zero", ""));
-  EXPECT_TRUE(contains(Parser.getCCArgs(), "-fdenormal-fp-math=preserve-sign"));
-  EXPECT_FALSE(contains(Parser.getCCArgs(), "-cl-denorms-are-zero"));
+  CompileOptions Opts;
+  ASSERT_TRUE(parseCompileOptions("-cl-denorms-are-zero", "", "120", Opts));
+  EXPECT_TRUE(contains(Opts.CCArgs, "-fdenormal-fp-math=preserve-sign"));
+  EXPECT_FALSE(contains(Opts.CCArgs, "-cl-denorms-are-zero"));
 }
 
 TEST(OptionParser, FastRelaxedMathDefinesMacro) {
-  OptionParser Parser("120");
-  ASSERT_TRUE(Parser.process("-cl-fast-relaxed-math", ""));
-  auto &Args = Parser.getCCArgs();
+  CompileOptions Opts;
+  ASSERT_TRUE(parseCompileOptions("-cl-fast-relaxed-math", "", "120", Opts));
+  auto &Args = Opts.CCArgs;
   EXPECT_TRUE(contains(Args, "-cl-fast-relaxed-math"));
   EXPECT_TRUE(containsPair(Args, "-D", "__FAST_RELAXED_MATH__=1"));
 }
 
 TEST(OptionParser, OptDisable) {
-  OptionParser Parser("120");
-  ASSERT_TRUE(Parser.process("-cl-opt-disable", ""));
-  EXPECT_TRUE(Parser.hasOptDisable());
-  EXPECT_TRUE(contains(Parser.getCCArgs(), "-cl-opt-disable"));
+  CompileOptions Opts;
+  ASSERT_TRUE(parseCompileOptions("-cl-opt-disable", "", "120", Opts));
+  EXPECT_TRUE(Opts.OptDisable);
+  EXPECT_TRUE(contains(Opts.CCArgs, "-cl-opt-disable"));
 }
 
 TEST(OptionParser, DebugInfo) {
-  OptionParser Parser("120");
-  ASSERT_TRUE(Parser.process("-g", ""));
-  EXPECT_TRUE(contains(Parser.getCCArgs(), "-debug-info-kind=limited"));
-  EXPECT_TRUE(contains(Parser.getCCArgs(), "-dwarf-version=4"));
+  CompileOptions Opts;
+  ASSERT_TRUE(parseCompileOptions("-g", "", "120", Opts));
+  EXPECT_TRUE(contains(Opts.CCArgs, "-debug-info-kind=limited"));
+  EXPECT_TRUE(contains(Opts.CCArgs, "-dwarf-version=4"));
 }
 
 TEST(OptionParser, LineTablesOnly) {
   for (const char *Opt : {"-gline-tables-only", "-profiling", "-coverage"}) {
-    OptionParser Parser("120");
-    ASSERT_TRUE(Parser.process(Opt, "")) << Opt;
-    EXPECT_TRUE(
-        contains(Parser.getCCArgs(), "-debug-info-kind=line-tables-only"))
+    CompileOptions Opts;
+    ASSERT_TRUE(parseCompileOptions(Opt, "", "120", Opts)) << Opt;
+    EXPECT_TRUE(contains(Opts.CCArgs, "-debug-info-kind=line-tables-only"))
         << Opt;
-    EXPECT_TRUE(contains(Parser.getCCArgs(), "-dwarf-version=4")) << Opt;
+    EXPECT_TRUE(contains(Opts.CCArgs, "-dwarf-version=4")) << Opt;
   }
 }
 
 TEST(OptionParser, TripleOverride) {
-  OptionParser Parser("120");
-  ASSERT_TRUE(Parser.process("-triple spir-unknown-unknown", ""));
-  EXPECT_TRUE(
-      containsPair(Parser.getCCArgs(), "-triple", "spir-unknown-unknown"));
-  EXPECT_EQ(llvm::count(Parser.getCCArgs(), "-triple"), 1u);
+  CompileOptions Opts;
+  ASSERT_TRUE(
+      parseCompileOptions("-triple spir-unknown-unknown", "", "120", Opts));
+  EXPECT_TRUE(containsPair(Opts.CCArgs, "-triple", "spir-unknown-unknown"));
+  EXPECT_EQ(llvm::count(Opts.CCArgs, "-triple"), 1u);
 }
 
 TEST(OptionParser, SourceNameOverride) {
-  OptionParser Parser("120");
-  ASSERT_TRUE(Parser.process(R"(-s "C:\path with spaces\kernel.cl")", ""));
+  CompileOptions Opts;
+  ASSERT_TRUE(parseCompileOptions(R"(-s "C:\path with spaces\kernel.cl")", "",
+                                  "120", Opts));
 #ifdef _WIN32
-  EXPECT_EQ(Parser.getSourceName(), "c:/path with spaces/kernel.cl");
+  EXPECT_EQ(Opts.SourceName, "c:/path with spaces/kernel.cl");
 #else
-  EXPECT_EQ(Parser.getSourceName(), "C:/path with spaces/kernel.cl");
+  EXPECT_EQ(Opts.SourceName, "C:/path with spaces/kernel.cl");
 #endif
-  EXPECT_TRUE(containsPair(Parser.getCCArgs(), "-main-file-name", "kernel.cl"));
-  EXPECT_EQ(Parser.getCCArgs().back(), Parser.getSourceName());
+  EXPECT_TRUE(containsPair(Opts.CCArgs, "-main-file-name", "kernel.cl"));
+  EXPECT_EQ(Opts.CCArgs.back(), Opts.SourceName);
 }
 
 TEST(OptionParser, IgnoredOptions) {
-  OptionParser Parser("120");
-  ASSERT_TRUE(Parser.process("-x spir -spir-std=1.2 -cl-no-subgroup-ifp "
-                             "-cl-kernel-arg-info -target-triple spir",
-                             ""));
-  auto &Args = Parser.getCCArgs();
+  CompileOptions Opts;
+  ASSERT_TRUE(parseCompileOptions("-x spir -spir-std=1.2 -cl-no-subgroup-ifp "
+                                  "-cl-kernel-arg-info -target-triple spir",
+                                  "", "120", Opts));
+  auto &Args = Opts.CCArgs;
   EXPECT_FALSE(contains(Args, "spir"));
   EXPECT_FALSE(contains(Args, "-spir-std=1.2"));
   EXPECT_FALSE(contains(Args, "-cl-no-subgroup-ifp"));
@@ -254,9 +257,9 @@ TEST(OptionParser, IgnoredOptions) {
 }
 
 TEST(OptionParser, EmitSPIRVIsIgnoredInOptions) {
-  OptionParser Parser("120");
-  ASSERT_TRUE(Parser.process("-emit-spirv", ""));
-  EXPECT_FALSE(Parser.hasEmitSPIRV());
+  CompileOptions Opts;
+  ASSERT_TRUE(parseCompileOptions("-emit-spirv", "", "120", Opts));
+  EXPECT_FALSE(Opts.EmitSPIRV);
 }
 
 // ---------------------------------------------------------------------------
@@ -264,10 +267,11 @@ TEST(OptionParser, EmitSPIRVIsIgnoredInOptions) {
 // ---------------------------------------------------------------------------
 
 TEST(OptionParser, OptionsExAreForwardedVerbatim) {
-  OptionParser Parser("120");
-  ASSERT_TRUE(Parser.process(
-      "", R"(-cl-ext=-all,+cl_khr_fp64 -foo -I C:\dir\ "-DSTR=a b")"));
-  auto &Args = Parser.getCCArgs();
+  CompileOptions Opts;
+  ASSERT_TRUE(parseCompileOptions(
+      "", R"(-cl-ext=-all,+cl_khr_fp64 -foo -I C:\dir\ "-DSTR=a b")", "120",
+      Opts));
+  auto &Args = Opts.CCArgs;
   EXPECT_TRUE(contains(Args, "-cl-ext=-all,+cl_khr_fp64"));
   EXPECT_TRUE(contains(Args, "-foo"));
   EXPECT_TRUE(containsPair(Args, "-I", R"(C:\dir\)"));
@@ -276,36 +280,38 @@ TEST(OptionParser, OptionsExAreForwardedVerbatim) {
 
 TEST(OptionParser, EmitSPIRV) {
   for (const char *Opt : {"-emit-spirv", "--emit-spirv"}) {
-    OptionParser Parser("120");
-    ASSERT_TRUE(Parser.process("", Opt)) << Opt;
-    EXPECT_TRUE(Parser.hasEmitSPIRV()) << Opt;
-    EXPECT_FALSE(contains(Parser.getCCArgs(), Opt)) << Opt;
+    CompileOptions Opts;
+    ASSERT_TRUE(parseCompileOptions("", Opt, "120", Opts)) << Opt;
+    EXPECT_TRUE(Opts.EmitSPIRV) << Opt;
+    EXPECT_FALSE(contains(Opts.CCArgs, Opt)) << Opt;
   }
 }
 
 TEST(OptionParser, OptDisableInOptionsEx) {
-  OptionParser Parser("120");
-  ASSERT_TRUE(Parser.process("", "-cl-opt-disable"));
-  EXPECT_TRUE(Parser.hasOptDisable());
-  EXPECT_TRUE(contains(Parser.getCCArgs(), "-cl-opt-disable"));
+  CompileOptions Opts;
+  ASSERT_TRUE(parseCompileOptions("", "-cl-opt-disable", "120", Opts));
+  EXPECT_TRUE(Opts.OptDisable);
+  EXPECT_TRUE(contains(Opts.CCArgs, "-cl-opt-disable"));
 }
 
 TEST(OptionParser, SPIRVExt) {
-  OptionParser Parser("120");
-  ASSERT_TRUE(Parser.process("", "--spirv-ext=+SPV_KHR_foo,-SPV_KHR_bar"));
-  EXPECT_TRUE(Parser.hasSPIRVExt());
-  auto Exts = Parser.getSPIRVExts();
+  CompileOptions Opts;
+  ASSERT_TRUE(parseCompileOptions("", "--spirv-ext=+SPV_KHR_foo,-SPV_KHR_bar",
+                                  "120", Opts));
+  EXPECT_TRUE(Opts.HasSPIRVExt);
+  auto &Exts = Opts.SPIRVExts;
   ASSERT_EQ(Exts.size(), 2u);
   EXPECT_EQ(Exts[0], "+SPV_KHR_foo");
   EXPECT_EQ(Exts[1], "-SPV_KHR_bar");
-  for (StringRef Arg : Parser.getCCArgs())
+  for (StringRef Arg : Opts.CCArgs)
     EXPECT_FALSE(Arg.contains("spirv-ext")) << Arg.str();
 }
 
 TEST(OptionParser, LastSPIRVExtWins) {
-  OptionParser Parser("120");
-  ASSERT_TRUE(Parser.process("", "--spirv-ext=+all -spirv-ext=-SPV_KHR_bar"));
-  auto Exts = Parser.getSPIRVExts();
+  CompileOptions Opts;
+  ASSERT_TRUE(parseCompileOptions(
+      "", "--spirv-ext=+all -spirv-ext=-SPV_KHR_bar", "120", Opts));
+  auto &Exts = Opts.SPIRVExts;
   ASSERT_EQ(Exts.size(), 1u);
   EXPECT_EQ(Exts[0], "-SPV_KHR_bar");
 }
@@ -313,8 +319,8 @@ TEST(OptionParser, LastSPIRVExtWins) {
 TEST(OptionParser, InvalidSPIRVExtIsRejected) {
   for (const char *Opt :
        {"--spirv-ext=", "--spirv-ext=SPV_KHR_foo", "--spirv-ext=+"}) {
-    OptionParser Parser("120");
-    EXPECT_FALSE(Parser.process("", Opt)) << Opt;
+    CompileOptions Opts;
+    EXPECT_FALSE(parseCompileOptions("", Opt, "120", Opts)) << Opt;
   }
 }
 
@@ -323,41 +329,37 @@ TEST(OptionParser, InvalidSPIRVExtIsRejected) {
 // ---------------------------------------------------------------------------
 
 TEST(OptionParser, CheckAcceptsKnownOptions) {
-  OptionParser Parser("200");
   char UnknownOptions[256] = {};
-  EXPECT_TRUE(Parser.check("-cl-std=CL3.1 -cl-mad-enable -D FOO -I /inc "
-                           "-Werror -spir-std=1.2",
-                           UnknownOptions, sizeof(UnknownOptions)));
+  EXPECT_TRUE(checkCompileOptions("-cl-std=CL3.1 -cl-mad-enable -D FOO -I /inc "
+                                  "-Werror -spir-std=1.2",
+                                  UnknownOptions, sizeof(UnknownOptions)));
 }
 
 TEST(OptionParser, CheckReportsUnknownOptions) {
-  OptionParser Parser("200");
   char UnknownOptions[256] = {};
-  EXPECT_FALSE(Parser.check("-cl-mad-enable -foo -cl-std=CL1.3 -bar",
-                            UnknownOptions, sizeof(UnknownOptions)));
+  EXPECT_FALSE(checkCompileOptions("-cl-mad-enable -foo -cl-std=CL1.3 -bar",
+                                   UnknownOptions, sizeof(UnknownOptions)));
   EXPECT_STREQ(UnknownOptions, "-foo -cl-std=CL1.3 -bar ");
 }
 
 TEST(OptionParser, CheckReportsInputs) {
-  OptionParser Parser("200");
   char UnknownOptions[256] = {};
-  EXPECT_FALSE(Parser.check("-cl-mad-enable input.cl", UnknownOptions,
-                            sizeof(UnknownOptions)));
+  EXPECT_FALSE(checkCompileOptions("-cl-mad-enable input.cl", UnknownOptions,
+                                   sizeof(UnknownOptions)));
   EXPECT_STREQ(UnknownOptions, "input.cl ");
 }
 
 TEST(OptionParser, CheckReportsMissingArgument) {
-  OptionParser Parser("200");
   char UnknownOptions[256] = {};
-  EXPECT_FALSE(Parser.check("-cl-mad-enable -s", UnknownOptions,
-                            sizeof(UnknownOptions)));
+  EXPECT_FALSE(checkCompileOptions("-cl-mad-enable -s", UnknownOptions,
+                                   sizeof(UnknownOptions)));
   EXPECT_STREQ(UnknownOptions, "-s");
 }
 
 TEST(OptionParser, CheckTruncatesTheReport) {
-  OptionParser Parser("200");
   char UnknownOptions[5];
-  EXPECT_FALSE(Parser.check("-foobar", UnknownOptions, sizeof(UnknownOptions)));
+  EXPECT_FALSE(
+      checkCompileOptions("-foobar", UnknownOptions, sizeof(UnknownOptions)));
   EXPECT_STREQ(UnknownOptions, "-foo");
 }
 

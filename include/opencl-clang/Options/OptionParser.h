@@ -17,13 +17,24 @@
 #ifndef OPENCL_CLANG_OPTIONS_OPTIONPARSER_H
 #define OPENCL_CLANG_OPTIONS_OPTIONPARSER_H
 
-#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
-#include "llvm/ADT/StringRef.h"
-#include "llvm/Option/Arg.h"
 
-#include <string>
+#include <cstddef>
+
+/// The build options of a compilation, translated for the Clang frontend.
+struct CompileOptions {
+  /// The frontend (-cc1) arguments, ending with the source name.
+  llvm::SmallVector<llvm::SmallString<32>> CCArgs;
+  /// The name of the main source file.
+  llvm::SmallString<32> SourceName;
+  /// The SPIR-V extensions of the last --spirv-ext= option, each prefixed by
+  /// '+' or '-', if HasSPIRVExt is set.
+  llvm::SmallVector<llvm::SmallString<64>> SPIRVExts;
+  bool HasSPIRVExt = false;
+  bool OptDisable = false;
+  bool EmitSPIRV = false;
+};
 
 /// Translates the OpenCL build options passed to the Compile() API into the
 /// list of the Clang frontend (-cc1) arguments.
@@ -32,57 +43,14 @@
 /// table defined in Options.td. The options unknown to opencl-clang are
 /// ignored, as they may be consumed by other components (e.g. the backend).
 /// The extra options supplied by the runtime (\p OptionsEx) are passed to the
-/// Clang frontend verbatim, except for the opencl-clang specific ones.
-class OptionParser {
-public:
-  explicit OptionParser(const char *OpenCLVersion)
-      : OCLVersion(OpenCLVersion) {}
+/// Clang frontend verbatim, except for the opencl-clang specific ones. Returns
+/// false if the options are invalid.
+bool parseCompileOptions(const char *Options, const char *OptionsEx,
+                         const char *OpenCLVersion, CompileOptions &Opts);
 
-  /// Validates and prepares the effective options to pass to the Clang
-  /// frontend. Returns false if the options are invalid.
-  bool process(const char *Options, const char *OptionsEx);
-
-  /// Just validates the application supplied OpenCL compile options. The
-  /// unknown options are reported in \p UnknownOptions.
-  bool check(const char *Options, char *UnknownOptions,
-             size_t UnknownOptionsSize) const;
-
-  /// Returns the source name used for the main input file.
-  llvm::StringRef getSourceName() const { return SourceName; }
-
-  /// Returns the effective arguments for the Clang frontend.
-  llvm::SmallVectorImpl<llvm::SmallString<32>> &getCCArgs() { return CCArgs; }
-
-  bool hasOptDisable() const { return OptDisable; }
-  bool hasEmitSPIRV() const { return EmitSPIRV; }
-
-  /// Returns true if the list of the SPIR-V extensions to use is specified.
-  bool hasSPIRVExt() const { return HasSPIRVExt; }
-
-  /// Returns the SPIR-V extensions specified by the last --spirv-ext= option,
-  /// each one prefixed by '+' or '-'.
-  llvm::ArrayRef<llvm::SmallString<64>> getSPIRVExts() const {
-    return SPIRVExts;
-  }
-
-private:
-  void handleOption(const llvm::opt::Arg *A,
-                    const llvm::opt::InputArgList &ParsedArgs);
-  void initDefaultOCLArgs();
-  bool handleOptionEx(llvm::StringRef Arg);
-
-  llvm::SmallString<32> Triple;
-  llvm::SmallString<32> SourceName;
-  llvm::SmallString<8> OCLVersion;
-
-  llvm::SmallVector<llvm::SmallString<32>> CCArgs;
-  llvm::SmallVector<llvm::SmallString<64>> SPIRVExts;
-
-  bool CLStdSet = false;
-  bool CppStdUsed = false;
-  bool OptDisable = false;
-  bool EmitSPIRV = false;
-  bool HasSPIRVExt = false;
-};
+/// Just validates the application supplied OpenCL compile options. The
+/// unknown options are reported in \p UnknownOptions.
+bool checkCompileOptions(const char *Options, char *UnknownOptions,
+                         size_t UnknownOptionsSize);
 
 #endif // OPENCL_CLANG_OPTIONS_OPTIONPARSER_H
