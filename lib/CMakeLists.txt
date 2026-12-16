@@ -6,21 +6,17 @@ add_subdirectory(Headers)
 #
 set(TARGET_INCLUDE_FILES
   ${CMAKE_CURRENT_SOURCE_DIR}/../interface/opencl-clang/OpenCLClang.h
-  ${CMAKE_CURRENT_SOURCE_DIR}/../include/opencl-clang/Action.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../include/opencl-clang/BinaryResult.h
-  ${CMAKE_CURRENT_SOURCE_DIR}/../include/opencl-clang/Bitcode.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../include/opencl-clang/BuiltInHeaders.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../include/opencl-clang/Frontend.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../include/opencl-clang/SmallVectorStream.h
-  ${CMAKE_CURRENT_SOURCE_DIR}/../include/opencl-clang/SPIRV.h
 )
 
 set(TARGET_SOURCE_FILES
-  Bitcode.cpp
   BuiltInHeaders.cpp
   Driver.cpp
   Frontend.cpp
-  SPIRV.cpp
+  Output.cpp
 )
 
 #

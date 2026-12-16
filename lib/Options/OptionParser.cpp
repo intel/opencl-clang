@@ -93,35 +93,48 @@ bool parseSPIRVExtOption(StringRef Value,
 }
 } // namespace
 
-bool OptionParser::process(const char *Options, const char *OptionsEx) {
+static void handleOption(const opt::Arg *A, const opt::InputArgList &ParsedArgs,
+                         CompileOptions &Opts, SmallString<32> &Triple,
+                         bool &CLStdSet, bool &CppStdUsed);
+static void initDefaultOCLArgs(CompileOptions &Opts, StringRef OCLVersion,
+                               StringRef Triple, bool CLStdSet,
+                               bool CppStdUsed);
+static bool handleOptionEx(StringRef Arg, CompileOptions &Opts);
+
+bool parseCompileOptions(const char *Options, const char *OptionsEx,
+                         const char *OpenCLVersion, CompileOptions &Opts) {
+  Opts = {};
+
   ParserHelper Helper;
   opt::InputArgList ParsedArgs = Helper.parse(Options);
 
-  SourceName = Twine(ProgID++).str();
-  Triple = DefaultTargetTriple;
+  Opts.SourceName = Twine(ProgID++).str();
+  SmallString<32> Triple(DefaultTargetTriple);
+  bool CLStdSet = false;
+  bool CppStdUsed = false;
 
   for (const opt::Arg *A : ParsedArgs)
-    handleOption(A, ParsedArgs);
+    handleOption(A, ParsedArgs, Opts, Triple, CLStdSet, CppStdUsed);
 
-  initDefaultOCLArgs();
+  initDefaultOCLArgs(Opts, OpenCLVersion, Triple, CLStdSet, CppStdUsed);
 
   // Add the extended options verbatim.
   SmallVector<const char *> ArgsEx;
   tokenizeCommandLine(OptionsEx, Helper.getSaver(), ArgsEx, " \t", '"',
                       /*Escape=*/'\0');
   for (StringRef Arg : ArgsEx)
-    if (!handleOptionEx(Arg))
+    if (!handleOptionEx(Arg, Opts))
       return false;
 
   // Add the source name to the options as an input file.
-  assert(!SourceName.empty() && "Empty source name.");
-  CCArgs.push_back(SourceName);
+  assert(!Opts.SourceName.empty() && "Empty source name.");
+  Opts.CCArgs.push_back(Opts.SourceName);
 
   return true;
 }
 
-bool OptionParser::check(const char *Options, char *UnknownOptions,
-                         size_t UnknownOptionsSize) const {
+bool checkCompileOptions(const char *Options, char *UnknownOptions,
+                         size_t UnknownOptionsSize) {
   ParserHelper Helper;
   opt::InputArgList ParsedArgs = Helper.parse(Options);
 
@@ -156,8 +169,11 @@ bool OptionParser::check(const char *Options, char *UnknownOptions,
   return true;
 }
 
-void OptionParser::handleOption(const opt::Arg *A,
-                                const opt::InputArgList &ParsedArgs) {
+static void handleOption(const opt::Arg *A, const opt::InputArgList &ParsedArgs,
+                         CompileOptions &Opts, SmallString<32> &Triple,
+                         bool &CLStdSet, bool &CppStdUsed) {
+  auto &CCArgs = Opts.CCArgs;
+  auto &SourceName = Opts.SourceName;
   switch (A->getOption().getID()) {
   default:
     // Ignore the unknown options and unexpected inputs. They must not break
@@ -183,7 +199,7 @@ void OptionParser::handleOption(const opt::Arg *A,
     break;
   case OPT_cl_opt_disable:
     CCArgs.emplace_back(A->getAsString(ParsedArgs));
-    OptDisable = true;
+    Opts.OptDisable = true;
     break;
   case OPT_cl_denorms_are_zero:
     CCArgs.emplace_back("-fdenormal-fp-math=preserve-sign");
@@ -250,7 +266,10 @@ void OptionParser::handleOption(const opt::Arg *A,
   }
 }
 
-void OptionParser::initDefaultOCLArgs() {
+static void initDefaultOCLArgs(CompileOptions &Opts, StringRef OCLVersion,
+                               StringRef Triple, bool CLStdSet,
+                               bool CppStdUsed) {
+  auto &CCArgs = Opts.CCArgs;
   if (!CLStdSet)
     CCArgs.emplace_back("-cl-std=CL1.2");
 
@@ -266,9 +285,8 @@ void OptionParser::initDefaultOCLArgs() {
   CCArgs.emplace_back("-triple");
   CCArgs.push_back(Triple);
 
-  const auto &Headers = BuiltInHeaders::get();
   CCArgs.emplace_back("-isystem");
-  CCArgs.emplace_back(Headers.getIncludePath());
+  CCArgs.emplace_back(getBuiltInHeadersPath());
 
   CCArgs.emplace_back("-include");
   CCArgs.emplace_back("opencl-c.h");
@@ -296,26 +314,27 @@ void OptionParser::initDefaultOCLArgs() {
   CCArgs.emplace_back("-Werror=implicit-function-declaration");
 }
 
-bool OptionParser::handleOptionEx(StringRef Arg) {
+static bool handleOptionEx(StringRef Arg, CompileOptions &Opts) {
+  auto &CCArgs = Opts.CCArgs;
   StringRef Opt = Arg;
   Opt.consume_front("-");
   // Support -- prefix as well.
   Opt.consume_front("-");
 
   if (Opt == "emit-spirv") {
-    EmitSPIRV = true;
+    Opts.EmitSPIRV = true;
     return true;
   }
 
   if (Opt.consume_front("spirv-ext=")) {
     // The last --spirv-ext= option overrides the previous ones.
-    HasSPIRVExt = true;
-    SPIRVExts.clear();
-    return parseSPIRVExtOption(Opt, SPIRVExts);
+    Opts.HasSPIRVExt = true;
+    Opts.SPIRVExts.clear();
+    return parseSPIRVExtOption(Opt, Opts.SPIRVExts);
   }
 
   if (Opt == "cl-opt-disable")
-    OptDisable = true;
+    Opts.OptDisable = true;
 
   CCArgs.emplace_back(Arg);
   return true;
