@@ -1,4 +1,4 @@
-//===--- SPIRV.cpp - SPIR-V writer wrapper implementation -------*- C++ -*-===//
+//===--- Output.cpp - LLVM bitcode and SPIR-V output ---------------------===//
 //
 // Copyright (c) Intel Corporation (2026).
 //
@@ -14,8 +14,11 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "opencl-clang/SPIRV.h"
+#include "opencl-clang/Frontend.h"
 #include "opencl-clang/SmallVectorStream.h"
+
+#include "llvm/Bitcode/BitcodeWriter.h"
+#include "llvm/Support/raw_ostream.h"
 
 #ifdef USE_PREBUILT_LLVM
 #include "LLVMSPIRVLib/LLVMSPIRVLib.h"
@@ -27,15 +30,21 @@
 
 using namespace llvm;
 
-Expected<SPIRVWriterAction::OutputType>
-SPIRVWriterAction::runImpl(InputType &&Input) {
+SmallVector<char> writeBitcode(const Module &M) {
+  SmallVector<char> Buffer;
+  raw_svector_ostream OS(Buffer);
+  WriteBitcodeToFile(M, OS);
+  return Buffer;
+}
+
+Expected<SmallVector<char>> writeSPIRV(Module &M,
+                                       const SPIRV::TranslatorOpts &Opts) {
   SmallVector<char> Output;
   SmallVectorBuffer OutBuffer(Output);
   std::ostream Out(&OutBuffer);
 
   std::string ErrMsg;
-  bool Success = writeSpirv(Input.get(), Opts, Out, ErrMsg);
-  if (!Success)
+  if (!writeSpirv(&M, Opts, Out, ErrMsg))
     return createStringError(inconvertibleErrorCode(), ErrMsg);
 
   return Output;
