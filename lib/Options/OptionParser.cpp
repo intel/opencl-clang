@@ -131,10 +131,13 @@ bool OptionParser::check(const char *Options, char *UnknownOptions,
   ParserHelper Helper;
   opt::InputArgList ParsedArgs = Helper.parse(Options);
 
+  // The buffer is optional, and the report is truncated to fit it.
   auto Report = [&](StringRef Str) {
-    std::fill_n(UnknownOptions, UnknownOptionsSize, '\0');
-    std::copy_n(Str.data(), std::min(Str.size(), UnknownOptionsSize - 1),
-                UnknownOptions);
+    if (UnknownOptions && UnknownOptionsSize > 0) {
+      std::fill_n(UnknownOptions, UnknownOptionsSize, '\0');
+      std::copy_n(Str.data(), std::min(Str.size(), UnknownOptionsSize - 1),
+                  UnknownOptions);
+    }
     return false;
   };
 
