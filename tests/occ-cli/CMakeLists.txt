@@ -1,13 +1,23 @@
 set(OCC_CLI_TARGET_NAME occ-cli)
 
-include_directories("${OPENCL_CLANG_SOURCE_DIR}/interface")
-link_directories("${LLVM_LIBRARY_DIRS}")
+set(LLVM_LINK_COMPONENTS
+  Support
+)
 
-add_executable(${OCC_CLI_TARGET_NAME}
+# As in lib/CMakeLists.txt: use_eh(TRUE) builds with exceptions, so do not
+# reuse LLVM's precompiled headers built without them.
+set(LLVM_REQUIRES_EH ON)
+
+add_llvm_executable(${OCC_CLI_TARGET_NAME}
   main.cpp
   common.cpp
   compile.cpp
   IniFiles.cpp
 )
 
-target_link_libraries(${OCC_CLI_TARGET_NAME} ${TARGET_NAME})
+target_include_directories(${OCC_CLI_TARGET_NAME} PRIVATE
+  "${OPENCL_CLANG_SOURCE_DIR}/interface"
+  ${LLVM_INCLUDE_DIRS}
+)
+
+target_link_libraries(${OCC_CLI_TARGET_NAME} PRIVATE ${TARGET_NAME})

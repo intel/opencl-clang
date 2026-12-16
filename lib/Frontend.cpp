@@ -21,85 +21,51 @@
 #include "clang/Frontend/CompilerInstance.h"
 #include "clang/Frontend/TextDiagnosticPrinter.h"
 
-#include "llvm/Config/llvm-config.h"
+#include "llvm/IR/LLVMContext.h"
 #include "llvm/Support/raw_ostream.h"
+
+#include <memory>
 
 using namespace llvm;
 
-namespace {
-class FEImpl : public FrontendAction {
-public:
-  explicit FEImpl(LLVMContext &Ctx) : Ctx(Ctx) {}
+static IntrusiveRefCntPtr<vfs::OverlayFileSystem>
+getVFS(ArrayRef<FrontendSource> Sources);
 
-  std::string &&getDiagnostics() { return std::move(DiagBuffer); }
-
-private:
-  friend class FrontendAction;
-  Expected<OutputType> runImpl(InputType &&Input);
-
-  IntrusiveRefCntPtr<clang::DiagnosticsEngine> getDiagEngine();
-
-  IntrusiveRefCntPtr<vfs::OverlayFileSystem>
-  getVFS(ArrayRef<FrontendSource> Input);
-
-  LLVMContext &Ctx;
-
-#if LLVM_VERSION_MAJOR >= 21
-  clang::DiagnosticOptions DiagOpts;
-#else  // LLVM_VERSION_MAJOR >= 21
-  IntrusiveRefCntPtr<clang::DiagnosticOptions> DiagOpts =
-      makeIntrusiveRefCnt<clang::DiagnosticOptions>();
-#endif // LLVM_VERSION_MAJOR >= 21
-
-  std::string DiagBuffer;
-  raw_string_ostream DiagStream{DiagBuffer};
-};
-} // namespace
-
-Expected<FrontendAction::OutputType>
-FrontendAction::runImpl(FrontendAction::InputType &&Input) {
-  return static_cast<FEImpl *>(this)->runImpl(std::move(Input));
-}
-
-std::string &&FrontendAction::getDiagnostics() {
-  return std::move(static_cast<FEImpl *>(this)->getDiagnostics());
-}
-
-std::unique_ptr<FrontendAction> FrontendAction::get(LLVMContext &Ctx) {
-  return std::unique_ptr<FrontendAction>(new FEImpl(Ctx));
-}
-
-Expected<FrontendAction::OutputType> FEImpl::runImpl(InputType &&Input) {
+Expected<SmallVector<char>>
+compileToOutput(const FrontendInput &Input,
+                const SPIRV::TranslatorOpts *SPIRVOpts, std::string &Log) {
   using namespace clang;
 
-  CompilerInstance CI;
+  // The context outlives the compiler, which refers to it.
+  LLVMContext Ctx;
+
+  raw_string_ostream DiagStream(Log);
 
   // Set up diagnostics before anything else, so that we can report any errors
-  // that occur during initialization.
-  auto Diags = getDiagEngine();
+  // that occur during initialization. The diagnostics engine takes ownership
+  // of the printer.
+  DiagnosticOptions DiagOpts;
+  DiagOpts.ShowPresumedLoc = 1;
+  auto *DiagPrinter = new TextDiagnosticPrinter(DiagStream, DiagOpts);
+  IntrusiveRefCntPtr<DiagnosticsEngine> Diags = new DiagnosticsEngine(
+      IntrusiveRefCntPtr<DiagnosticIDs>(new DiagnosticIDs()), DiagOpts,
+      DiagPrinter);
+
+  CompilerInstance CI;
   CI.setDiagnostics(Diags.get());
   CI.setVerboseOutputStream(DiagStream);
 
   // Set up the virtual file system and the source manager.
   auto VFS = getVFS(Input.Sources);
-#if LLVM_VERSION_MAJOR >= 22
   CI.setVirtualFileSystem(std::move(VFS));
   CI.createFileManager();
   CI.createSourceManager();
-#else  // LLVM_VERSION_MAJOR >= 22
-  CI.createFileManager(std::move(VFS));
-  CI.createSourceManager(CI.getFileManager());
-#endif // LLVM_VERSION_MAJOR >= 22
 
   // Set up the compiler invocation from user args.
   CompilerInvocation::CreateFromArgs(CI.getInvocation(), Input.Args, *Diags);
 
-#if LLVM_VERSION_MAJOR >= 20
   ProcessWarningOptions(*Diags, CI.getDiagnosticOpts(),
                         CI.getFileManager().getVirtualFileSystem());
-#else  // LLVM_VERSION_MAJOR >= 20
-  ProcessWarningOptions(*Diags, CI.getDiagnosticOpts());
-#endif // LLVM_VERSION_MAJOR >= 20
 
   if (Diags->hasErrorOccurred())
     return createStringError(inconvertibleErrorCode(),
@@ -116,35 +82,16 @@ Expected<FrontendAction::OutputType> FEImpl::runImpl(InputType &&Input) {
     return createStringError(inconvertibleErrorCode(),
                              "Failed to take output module");
 
-  return std::move(OutputModule);
+  if (SPIRVOpts)
+    return writeSPIRV(*OutputModule, *SPIRVOpts);
+  return writeBitcode(*OutputModule);
 }
 
-IntrusiveRefCntPtr<clang::DiagnosticsEngine> FEImpl::getDiagEngine() {
-  using namespace clang;
-
-  IntrusiveRefCntPtr<DiagnosticIDs> DiagID = new DiagnosticIDs();
-#if LLVM_VERSION_MAJOR >= 21
-  DiagOpts.ShowPresumedLoc = 1;
-  DiagnosticOptions &DiagPrinterOpts = DiagOpts;
-#else  // LLVM_VERSION_MAJOR >= 21
-  DiagOpts->ShowPresumedLoc = 1;
-  DiagnosticOptions *DiagPrinterOpts = DiagOpts.get();
-#endif // LLVM_VERSION_MAJOR >= 21
-
-  // The DiagnosticEngine takes ownership of the diagnostic client, so we don't
-  // need to delete it or use any smart pointers.
-  auto *DiagPrinter = new TextDiagnosticPrinter(DiagStream, DiagPrinterOpts);
-
-  IntrusiveRefCntPtr<DiagnosticsEngine> Diags =
-      new DiagnosticsEngine(DiagID, DiagOpts, DiagPrinter);
-  return Diags;
-}
-
-IntrusiveRefCntPtr<vfs::OverlayFileSystem>
-FEImpl::getVFS(ArrayRef<FrontendSource> Sources) {
-  const BuiltInHeaders &Headers = BuiltInHeaders::get();
+static IntrusiveRefCntPtr<vfs::OverlayFileSystem>
+getVFS(ArrayRef<FrontendSource> Sources) {
   auto OvlFS =
-      makeIntrusiveRefCnt<vfs::OverlayFileSystem>(Headers.getFileSystem());
+      makeIntrusiveRefCnt<vfs::OverlayFileSystem>(vfs::getRealFileSystem());
+  OvlFS->pushOverlay(createBuiltInHeadersFS());
 
   // Map memory buffers to a virtual file system
   auto MemFS = makeIntrusiveRefCnt<vfs::InMemoryFileSystem>();
