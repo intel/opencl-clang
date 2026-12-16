@@ -106,9 +106,8 @@ TEST(TokenizeCommandLine, TrailingEscapeIsKept) {
 }
 
 TEST(TokenizeCommandLine, EmptyQuotedTokens) {
-  // An empty quoted section produces an empty token if it is followed by a
-  // delimiter.
-  const char *Reference[] = {"foo=", "", ""};
+  // An empty quoted section produces an empty token, also at the end.
+  const char *Reference[] = {"foo=", "", "", ""};
   testTokenizer(R"(foo=""  "" "" "")", Reference);
 }
 
