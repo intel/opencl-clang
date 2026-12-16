@@ -18,65 +18,51 @@ to any intellectual property rights is granted herein.
 
 #include "main.h"
 
+#include "llvm/Support/CommandLine.h"
+#include "llvm/Support/raw_ostream.h"
+
 #include <algorithm>
 #include <iostream>
 #include <string>
-#include <vector>
+
+using namespace llvm;
 using namespace std;
 
-void printUsage(const string &);
+cl::OptionCategory &getOccCliCategory() {
+  static cl::OptionCategory Category("occ-cli options");
+  return Category;
+}
+
+namespace {
+cl::opt<string> Method("method", cl::init("compile"),
+                       cl::value_desc("methodName"),
+                       cl::desc("Method to run (Compile, CheckCompileOptions)"),
+                       cl::cat(getOccCliCategory()));
+} // namespace
 
 int main(int argc, char *argv[]) {
   try {
-    vector<string> args(argc);
-    transform(argv, argv + argc, args.begin(),
-              [](char *c_str) { return string(c_str); });
+    cl::HideUnrelatedOptions(getOccCliCategory());
+    cl::ParseCommandLineOptions(argc, argv, "OpenCL Clang CLI\n");
 
     if (argc == 1) {
-      printUsage(args[0]);
+      cl::PrintHelpMessage(/*Hidden=*/false, /*Categorized=*/true);
       return 0;
     }
 
-    string method = "compile";
-    find_if(args.begin(), args.end(), [&](const string &s) {
-      string methodParam = "--method=";
-      auto it = s.find(methodParam);
-      if (it != string::npos) {
-        method.assign(s.begin() + it + methodParam.size(), s.end());
-      }
-      return it != string::npos;
-    });
-
+    string method = Method;
     transform(method.begin(), method.end(), method.begin(), ::tolower);
 
-    int retvalue = 0;
-    if (method == "compile") {
-      retvalue = compile(args);
-    } else if (method == "checkcompileoptions") {
-      retvalue = checkCompileOptions(args);
-    } else {
-      cerr << "Undefined method " << method << "!" << endl;
-      retvalue = -1;
-    }
-    return retvalue;
+    if (method == "compile")
+      return compile();
+    if (method == "checkcompileoptions")
+      return checkCompileOptions();
+
+    cerr << "Undefined method " << method << "!" << endl;
+    return -1;
   } catch (std::exception &e) {
     // catch std::bad_array_new_length and std::bad_alloc
     cerr << e.what() << endl;
     return -1;
   }
-}
-
-void printUsage(const string &executable) {
-  cout << "Usage: " << endl;
-  cout << "\t " << executable << " --method=methodName [options]" << endl;
-  cout << endl;
-  cout << "Available methods: " << endl;
-  cout << "\t CheckCompileOptions" << endl;
-  cout << "\t CheckLinkOptions" << endl;
-  cout << "\t Compile" << endl;
-  cout << "\t Link" << endl;
-  cout << "\t GetKernelArgInfo" << endl;
-  cout << endl;
-  cout << "For details type: " << endl;
-  cout << "\t " << executable << " --method=methodName --help" << endl;
 }
