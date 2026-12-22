@@ -73,6 +73,7 @@ TEST(OptionParser, DefaultArgs) {
   }
 
   EXPECT_FALSE(Opts.EmitSPIRV);
+  EXPECT_FALSE(Opts.AutoPCH);
   EXPECT_FALSE(Opts.OptDisable);
   EXPECT_FALSE(Opts.HasSPIRVExt);
 }
@@ -292,6 +293,15 @@ TEST(OptionParser, EmitSPIRV) {
     CompileOptions Opts;
     ASSERT_TRUE(parseCompileOptions("", Opt, "120", Opts)) << Opt;
     EXPECT_TRUE(Opts.EmitSPIRV) << Opt;
+    EXPECT_FALSE(contains(Opts.CCArgs, Opt)) << Opt;
+  }
+}
+
+TEST(OptionParser, AutoPCH) {
+  for (const char *Opt : {"-auto-pch", "--auto-pch"}) {
+    CompileOptions Opts;
+    ASSERT_TRUE(parseCompileOptions("", Opt, "120", Opts)) << Opt;
+    EXPECT_TRUE(Opts.AutoPCH) << Opt;
     EXPECT_FALSE(contains(Opts.CCArgs, Opt)) << Opt;
   }
 }
