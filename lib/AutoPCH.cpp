@@ -74,6 +74,7 @@
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/HashBuilder.h"
 #include "llvm/Support/Path.h"
+#include "llvm/Support/Process.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
@@ -126,7 +127,7 @@ std::string computeKey(CompilerInvocation &Invocation,
   Hasher.add(StringRef(OpenCLClangSourceHash), HeaderId);
 
   // The clang version.
-  Hasher.add(Invocation.computeContextHash());
+  Hasher.add(Invocation.getModuleHash());
 
   // All the options, except for the ones naming the main file, which is unique
   // for each compilation.
@@ -291,8 +292,13 @@ private:
 
     // Mark the file as recently used for pruneCache(), also on relatime and
     // noatime filesystems.
-    (void)sys::fs::setLastAccessAndModificationTime(
-        Path, std::chrono::system_clock::now());
+    int FD;
+    if (!sys::fs::openFileForReadWrite(Path, FD, sys::fs::CD_OpenExisting,
+                                       sys::fs::OF_None)) {
+      (void)sys::fs::setLastAccessAndModificationTime(
+          FD, std::chrono::system_clock::now());
+      sys::Process::SafelyCloseFileDescriptor(FD);
+    }
     return MemoryBuffer::getMemBufferCopy(Blob);
   }
 
@@ -325,8 +331,7 @@ private:
     CachePruningPolicy Policy;
     Policy.Interval = std::chrono::seconds(0);
     Policy.MaxSizeBytes = MaxSizeBytes;
-    if (Expected<bool> Pruned = pruneCache(Directory, Policy); !Pruned)
-      consumeError(Pruned.takeError());
+    (void)pruneCache(Directory, Policy);
   }
 
   std::string getPath(StringRef Key) const {
