@@ -12,9 +12,9 @@
 // RUN: %occ-cli %s --header=%S/Inputs/warning.h --cl-options="-s warnings.cl -DUSER" --cl-options-ex="-include warning.h --auto-pch" --repeat=2 --print-log %cfg_path --cl-device=%cl_device --output=%t.bc 2>&1 | FileCheck --check-prefix=WARN2 %s
 // RUN: ls %t.cache | FileCheck --check-prefix=FILES1 %s
 
-// The warning options are part of the cache key: with the warning disabled,
+// The warning options are part of the cache key: with the warnings disabled,
 // another PCH is used and the log has no warning.
-// RUN: %occ-cli %s --header=%S/Inputs/warning.h --cl-options="-s warnings.cl -DUSER -Wno-#warnings" --cl-options-ex="-include warning.h --auto-pch" --auto-pch-cache=%t.cache --print-log %cfg_path --cl-device=%cl_device --output=%t.bc 2>&1 | FileCheck --check-prefix=NOWARN %s
+// RUN: %occ-cli %s --header=%S/Inputs/warning.h --cl-options="-s warnings.cl -DUSER -w" --cl-options-ex="-include warning.h --auto-pch" --auto-pch-cache=%t.cache --print-log %cfg_path --cl-device=%cl_device --output=%t.bc 2>&1 | FileCheck --check-prefix=NOWARN %s
 // RUN: ls %t.cache | FileCheck --check-prefix=FILES2 %s
 
 // The built-in headers are system headers, so they don't warn even with
