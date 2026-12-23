@@ -14,7 +14,7 @@
 // LOG: warning: 'USER' macro redefined
 // LOG: <command line>:1:9: note: previous definition is here
 // CHECK: %struct.S = type { i32, float }
-// CHECK: getelementptr inbounds{{.*}} %struct.S, ptr
+// CHECK: constant %struct.S {
 struct S {
   int a;
   float b;
