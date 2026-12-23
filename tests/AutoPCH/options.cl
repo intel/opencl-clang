@@ -2,7 +2,7 @@
 // kernel records the macros and declarations the options affect.
 // RUN: rm -rf %t && mkdir %t
 // RUN: %python %S/Inputs/differential.py %t %occ-cli %s %cfg_path --cl-device=%cl_device | FileCheck %s
-// CHECK: 23 configurations, 18 cache files
+// CHECK: 23 configurations, 20 cache files
 
 // CONFIG: ;;
 // User macros don't change the PCH, so this one shares it with the above.
@@ -10,7 +10,13 @@
 // CL1.2 is the default, so this one shares the PCH too.
 // CONFIG: -cl-std=CL1.2 ;;
 // CONFIG: -cl-std=CL2.0 ;;
+// With the extensions of the device, CL3.0 and C++ for OpenCL don't compile
+// (cl_khr_fp64 without __opencl_c_fp64), so the configurations of these
+// without -cl-ext have no PCH.
 // CONFIG: -cl-std=CL3.0 ;;
+// The optional core features that aren't enabled are undefined with
+// -D__undef_<feature>, which the CL3.0 header mentions, so each of these two
+// gets a second PCH with these macros.
 // CONFIG: -cl-std=CL3.0 ;; -cl-ext=-all -U__IMAGE_SUPPORT__
 // CONFIG: -cl-std=CL3.0 ;; -cl-ext=-all,+__opencl_c_generic_address_space,+__opencl_c_images,+__opencl_c_fp64,+cl_khr_fp64
 // CONFIG: -cl-std=CLC++2021 ;;
@@ -20,12 +26,14 @@
 // CONFIG: -g ;;
 // CONFIG: -cl-opt-disable ;;
 // CONFIG: -cl-fast-relaxed-math ;;
-// The option has no effect in clang, so this one shares the PCH too.
+// The option is passed to cc1, so this one gets its own PCH, and a second one
+// with -D__FINITE_MATH_ONLY__=1, which it implies and which names a predefined
+// macro.
 // CONFIG: -cl-finite-math-only ;;
 // CONFIG: -cl-unsafe-math-optimizations ;;
 // CONFIG: -cl-denorms-are-zero ;;
 // CONFIG: -cl-single-precision-constant ;;
-// -cl-mad-enable isn't passed to cc1, so this one shares the PCH too.
+// -cl-mad-enable is passed to cc1, so this one gets its own PCH.
 // CONFIG: -cl-mad-enable ;;
 // The macros the built-in headers depend on are in the PCH.
 // CONFIG: -D cl_khr_fp16 ;;
