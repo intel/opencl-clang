@@ -63,17 +63,20 @@
 #include "clang/Lex/PreprocessorOptions.h"
 #include "clang/Serialization/PCHContainerOperations.h"
 
+#include "llvm/ADT/Optional.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
-#include "llvm/Support/BLAKE3.h"
 #include "llvm/Support/CachePruning.h"
 #include "llvm/Support/DJB.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/HashBuilder.h"
 #include "llvm/Support/Path.h"
+#include "llvm/Support/Process.h"
+#include "llvm/Support/SHA256.h"
+#include "llvm/Support/StringSaver.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
@@ -95,7 +98,7 @@ namespace {
 constexpr uint64_t DefaultMaxDiskCacheSize = 1ULL << 30;    // 1 GiB
 constexpr uint64_t DefaultMaxMemoryCacheSize = 64ULL << 20; // 64 MiB
 
-// Size of the BLAKE3 hash appended to each on-disk file to detect corruption.
+// Size of the SHA-256 hash appended to each on-disk file to detect corruption.
 constexpr size_t HashSize = 32;
 
 // Returns the name of the macro of a -D or -U option, or an empty string if
@@ -114,19 +117,19 @@ StringRef getMacroName(StringRef Macro) {
 // version, extension, feature and image support ones, and the one that
 // -cl-fast-relaxed-math defines.
 bool isPCHMacro(StringRef Name) {
-  return Name.starts_with("cl_") || Name.starts_with("__opencl_c_") ||
-         Name.starts_with("__OPENCL_") || Name == "__IMAGE_SUPPORT__" ||
+  return Name.startswith("cl_") || Name.startswith("__opencl_c_") ||
+         Name.startswith("__OPENCL_") || Name == "__IMAGE_SUPPORT__" ||
          Name == "__FAST_RELAXED_MATH__";
 }
 
 std::string computeKey(CompilerInvocation &Invocation,
                        ArrayRef<FrontendSource> Headers, StringRef HeaderId) {
   // The source hash covers the built-in headers, which are embedded.
-  HashBuilder<BLAKE3, endianness::little> Hasher;
+  HashBuilder<SHA256, support::little> Hasher;
   Hasher.add(StringRef(OpenCLClangSourceHash), HeaderId);
 
   // The clang version.
-  Hasher.add(Invocation.computeContextHash());
+  Hasher.add(Invocation.getModuleHash());
 
   // All the options, except for the ones naming the main file, which is unique
   // for each compilation.
@@ -134,7 +137,12 @@ std::string computeKey(CompilerInvocation &Invocation,
   CodeGenOptions &CGOpts = Invocation.getCodeGenOpts();
   auto Inputs = std::exchange(FEOpts.Inputs, {});
   std::string MainFileName = std::exchange(CGOpts.MainFileName, {});
-  Hasher.addRange(Invocation.getCC1CommandLine());
+  SmallVector<const char *, 32> Args;
+  BumpPtrAllocator Alloc;
+  StringSaver Saver(Alloc);
+  Invocation.generateCC1CommandLine(
+      Args, [&](const Twine &Arg) { return Saver.save(Arg).data(); });
+  Hasher.addRange(std::vector<std::string>(Args.begin(), Args.end()));
   FEOpts.Inputs = std::move(Inputs);
   CGOpts.MainFileName = std::move(MainFileName);
 
@@ -174,8 +182,9 @@ std::optional<BlobParts> splitBlob(StringRef Blob) {
     return std::nullopt;
   return BlobParts{
       PCH, Body.take_back(LogSize),
-      ArrayRef(reinterpret_cast<const support::ulittle32_t *>(Body.end()),
-               NumIdentifiers)};
+      ArrayRef<support::ulittle32_t>(
+          reinterpret_cast<const support::ulittle32_t *>(Body.end()),
+          NumIdentifiers)};
 }
 
 // The in-memory LRU cache of the blobs, which deduplicates concurrent builds.
@@ -284,15 +293,20 @@ private:
 
     StringRef Data = (*File)->getBuffer();
     StringRef Blob = Data.drop_back(HashSize);
-    if (toStringRef(BLAKE3::hash(arrayRefFromStringRef(Blob))) !=
+    if (toStringRef(SHA256::hash(arrayRefFromStringRef(Blob))) !=
             Data.take_back(HashSize) ||
         !splitBlob(Blob))
       return nullptr;
 
     // Mark the file as recently used for pruneCache(), also on relatime and
     // noatime filesystems.
-    (void)sys::fs::setLastAccessAndModificationTime(
-        Path, std::chrono::system_clock::now());
+    int FD;
+    if (!sys::fs::openFileForReadWrite(Path, FD, sys::fs::CD_OpenExisting,
+                                       sys::fs::OF_None)) {
+      (void)sys::fs::setLastAccessAndModificationTime(
+          FD, std::chrono::system_clock::now());
+      sys::Process::SafelyCloseFileDescriptor(FD);
+    }
     return MemoryBuffer::getMemBufferCopy(Blob);
   }
 
@@ -312,7 +326,7 @@ private:
     {
       raw_fd_ostream OS(Temp->FD, /*shouldClose=*/false);
       OS << Blob.getBuffer()
-         << toStringRef(BLAKE3::hash(arrayRefFromStringRef(Blob.getBuffer())));
+         << toStringRef(SHA256::hash(arrayRefFromStringRef(Blob.getBuffer())));
       OS.flush();
       Written = !OS.has_error();
       OS.clear_error();
@@ -325,8 +339,7 @@ private:
     CachePruningPolicy Policy;
     Policy.Interval = std::chrono::seconds(0);
     Policy.MaxSizeBytes = MaxSizeBytes;
-    if (Expected<bool> Pruned = pruneCache(Directory, Policy); !Pruned)
-      consumeError(Pruned.takeError());
+    (void)pruneCache(Directory, Policy);
   }
 
   std::string getPath(StringRef Key) const {
@@ -369,13 +382,10 @@ struct HeaderCallbacks : PreambleCallbacks {
     explicit FileChecks(bool &IsReproducible)
         : IsReproducible(IsReproducible) {}
 
-    void HasInclude(SourceLocation, StringRef, bool, OptionalFileEntryRef File,
+    void HasInclude(SourceLocation, StringRef, bool,
+                    Optional<FileEntryRef> File,
                     SrcMgr::CharacteristicKind) override {
-      IsReproducible &= File.has_value();
-    }
-    void HasEmbed(SourceLocation, StringRef, bool,
-                  OptionalFileEntryRef File) override {
-      IsReproducible &= File.has_value();
+      IsReproducible &= File.hasValue();
     }
   };
 
@@ -416,9 +426,9 @@ std::unique_ptr<MemoryBuffer> buildPCH(const CompilerInvocation &Invocation,
   std::string Log;
   raw_string_ostream LogStream(Log);
   bool LogDependsOnPCH = false;
-  DiagnosticOptions DiagOpts;
+  auto DiagOpts = makeIntrusiveRefCnt<DiagnosticOptions>();
   DiagnosticConsumer *Printer =
-      createLogPrinter(LogStream, DiagOpts, LogDependsOnPCH);
+      createLogPrinter(LogStream, *DiagOpts, LogDependsOnPCH);
   auto Diags = makeIntrusiveRefCnt<DiagnosticsEngine>(
       makeIntrusiveRefCnt<DiagnosticIDs>(), DiagOpts, Printer);
 
@@ -426,9 +436,9 @@ std::unique_ptr<MemoryBuffer> buildPCH(const CompilerInvocation &Invocation,
   HeaderCallbacks Callbacks;
   ErrorOr<PrecompiledPreamble> Preamble = PrecompiledPreamble::Build(
       Invocation, MainFile.get(),
-      PreambleBounds(/*Size=*/0, /*PreambleEndsAtStartOfLine=*/true), Diags,
+      PreambleBounds(/*Size=*/0, /*PreambleEndsAtStartOfLine=*/true), *Diags,
       VFS, std::make_shared<PCHContainerOperations>(), /*StoreInMemory=*/true,
-      /*StoragePath=*/"", Callbacks);
+      Callbacks);
   // A diagnostic located on the command line would be printed in another way
   // by a compilation that parses the headers, which has all the macros there.
   if (!Preamble || Diags->hasErrorOccurred() || !Callbacks.IsReproducible ||
@@ -557,7 +567,8 @@ autopch::HeaderPCH autopch::getPCH(const CompilerInvocation &Invocation,
     bool IsComplete = true;
     for (const auto &Macro : Macros)
       if (StringRef Name = getMacroName(Macro.first);
-          llvm::binary_search(Parts.Identifiers, djbHash(Name)))
+          std::binary_search(Parts.Identifiers.begin(), Parts.Identifiers.end(),
+                             djbHash(Name)))
         IsComplete &= !PCHMacros.insert(Name).second;
     if (!IsComplete)
       continue;
