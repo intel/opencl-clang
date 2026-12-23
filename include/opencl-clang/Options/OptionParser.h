@@ -34,6 +34,7 @@ struct CompileOptions {
   bool HasSPIRVExt = false;
   bool OptDisable = false;
   bool EmitSPIRV = false;
+  bool AutoPCH = false;
 };
 
 /// Translates the OpenCL build options passed to the Compile() API into the

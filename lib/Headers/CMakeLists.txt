@@ -20,6 +20,9 @@ set(OPENCL_HEADERS
   opencl-c.h
   opencl-c-base.h
 )
+list(TRANSFORM OPENCL_HEADERS PREPEND "${OPENCL_HEADERS_SRC_DIR}/"
+  OUTPUT_VARIABLE OPENCL_HEADER_SOURCES)
+set(OPENCL_HEADER_SOURCES ${OPENCL_HEADER_SOURCES} PARENT_SCOPE)
 
 # The headers are copied into a separate directory, so that the embedder picks
 # up only the OpenCL C headers.

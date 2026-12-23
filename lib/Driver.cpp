@@ -14,6 +14,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "opencl-clang/AutoPCH.h"
 #include "opencl-clang/BinaryResult.h"
 #include "opencl-clang/Frontend.h"
 #include "opencl-clang/Options/OptionParser.h"
@@ -81,7 +82,7 @@ static bool compile(CompileOptions &Opts, const char *ProgramSource,
   Args.reserve(CCArgs.size());
   llvm::transform(CCArgs, std::back_inserter(Args),
                   [](auto &Arg) { return Arg.c_str(); });
-  FrontendInput Input = {Sources, Args};
+  FrontendInput Input = {Sources, Args, Opts.AutoPCH};
 
   auto Result = std::make_unique<OCLFEBinaryResult>();
   Result->setIRType(IrTypeCompiledObject);
@@ -242,4 +243,21 @@ extern "C" CC_DLL_EXPORT bool CheckCompileOptions(const char *Options,
       std::fill_n(UnknownOptions, UnknownOptionsSize, '\0');
     return false;
   }
+}
+
+extern "C" CC_DLL_EXPORT bool
+ConfigureAutoPCHDiskCache(const char *Directory,
+                          unsigned long long MaxSizeBytes,
+                          const char *HeaderId) {
+  try {
+    return autopch::configureDiskCache(Directory ? Directory : "", MaxSizeBytes,
+                                       HeaderId ? HeaderId : "");
+  } catch (std::bad_alloc &) {
+    return false;
+  }
+}
+
+extern "C" CC_DLL_EXPORT void
+ConfigureAutoPCHMemoryCache(unsigned long long MaxSizeBytes) {
+  autopch::configureMemoryCache(MaxSizeBytes);
 }
