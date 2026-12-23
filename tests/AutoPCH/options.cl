@@ -2,7 +2,7 @@
 // kernel records the macros and declarations the options affect.
 // RUN: rm -rf %t && mkdir %t
 // RUN: %python %S/Inputs/differential.py %t %occ-cli %s %cfg_path --cl-device=%cl_device | FileCheck %s
-// CHECK: 23 configurations, 18 cache files
+// CHECK: 23 configurations, 19 cache files
 
 // CONFIG: ;;
 // User macros don't change the PCH, so this one shares it with the above.
@@ -25,7 +25,7 @@
 // CONFIG: -cl-unsafe-math-optimizations ;;
 // CONFIG: -cl-denorms-are-zero ;;
 // CONFIG: -cl-single-precision-constant ;;
-// -cl-mad-enable isn't passed to cc1, so this one shares the PCH too.
+// -cl-mad-enable is passed to cc1, so this one gets its own PCH.
 // CONFIG: -cl-mad-enable ;;
 // The macros the built-in headers depend on are in the PCH.
 // CONFIG: -D cl_khr_fp16 ;;

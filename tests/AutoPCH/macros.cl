@@ -3,7 +3,7 @@
 // records the macros.
 // RUN: rm -rf %t && mkdir %t
 // RUN: %python %S/Inputs/differential.py %t %occ-cli %s --header=%S/Inputs/macros.h %cfg_path --cl-device=%cl_device | FileCheck %s
-// CHECK: 14 configurations, 11 cache files
+// CHECK: 14 configurations, 10 cache files
 
 // CONFIG: ;; -include macros.h
 // No header mentions these macros, so these share the PCH of the above.
@@ -24,7 +24,8 @@
 // CONFIG: -DM_PI_F=1.0f ;;
 // CONFIG: -cl-std=CL3.0 ;; -Ucl_khr_depth_images
 // The full built-in header declares a function of this name, so it doesn't
-// compile.
+// compile. The full header is parsed anyway, so the first PCH is the one of
+// -DM_PI_F above.
 // CONFIG: -Dlength=16 -cl-no-declare-builtins ;;
 // The redefinition of a macro on the command line is reported, which is a
 // warning on the command line.
