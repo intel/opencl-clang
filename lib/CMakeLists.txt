@@ -94,6 +94,10 @@ endif()
 
 set(LLVM_REQUIRES_EH ON)
 
+# LLVM_REQUIRES_EH turns on RTTI, but the typeinfo of the clang classes that
+# the auto-PCH code derives from is only available if LLVM is built with RTTI.
+use_rtti(FALSE)
+
 # Option parsing library. It needs the include directories and the compile
 # flags set up above, so it must be added after them.
 add_subdirectory(Options)

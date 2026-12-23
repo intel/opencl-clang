@@ -11,11 +11,13 @@
 // RUN: llvm-dis %t.3.bc -o - | FileCheck --check-prefix=DISK %s
 
 // A search path that shadows a built-in header skips the PCH instead of
-// silently precompiling the embedded one.
+// silently precompiling the embedded one. The built-in headers are searched
+// first, so the result is the same as without the PCH, not 42.
 // RUN: rm -rf %t.shadow %t.shadow.cache && mkdir %t.shadow
 // RUN: echo '#define M_PI_F 42.0f' > %t.shadow/opencl-c-base.h
+// RUN: %occ-cli %s --cl-options="-s headers.cl -DSHADOW -I %t.shadow" %cfg_path --cl-device=%cl_device --output=%t.4.ref.bc
 // RUN: %occ-cli %s --cl-options="-s headers.cl -DSHADOW -I %t.shadow" --cl-options-ex="--auto-pch" --auto-pch-cache=%t.shadow.cache %cfg_path --cl-device=%cl_device --output=%t.4.bc
-// RUN: llvm-dis %t.4.bc -o - | FileCheck --check-prefix=SHADOW %s
+// RUN: cmp %t.4.ref.bc %t.4.bc
 // RUN: ls %t.shadow.cache | FileCheck --allow-empty --check-prefix=EMPTY %s
 
 // A force-included header's own directory can also shadow a built-in header
