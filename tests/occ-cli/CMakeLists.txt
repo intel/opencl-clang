@@ -20,4 +20,5 @@ target_include_directories(${OCC_CLI_TARGET_NAME} PRIVATE
   ${LLVM_INCLUDE_DIRS}
 )
 
-target_link_libraries(${OCC_CLI_TARGET_NAME} PRIVATE ${TARGET_NAME})
+find_package(Threads REQUIRED)
+target_link_libraries(${OCC_CLI_TARGET_NAME} PRIVATE ${TARGET_NAME} Threads::Threads)
