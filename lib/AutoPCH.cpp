@@ -74,6 +74,7 @@
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/HashBuilder.h"
 #include "llvm/Support/Path.h"
+#include "llvm/Support/Process.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
@@ -122,11 +123,11 @@ bool isPCHMacro(StringRef Name) {
 std::string computeKey(CompilerInvocation &Invocation,
                        ArrayRef<FrontendSource> Headers, StringRef HeaderId) {
   // The source hash covers the built-in headers, which are embedded.
-  HashBuilder<BLAKE3, endianness::little> Hasher;
+  HashBuilder<BLAKE3, support::little> Hasher;
   Hasher.add(StringRef(OpenCLClangSourceHash), HeaderId);
 
   // The clang version.
-  Hasher.add(Invocation.computeContextHash());
+  Hasher.add(Invocation.getModuleHash());
 
   // All the options, except for the ones naming the main file, which is unique
   // for each compilation.
@@ -291,8 +292,13 @@ private:
 
     // Mark the file as recently used for pruneCache(), also on relatime and
     // noatime filesystems.
-    (void)sys::fs::setLastAccessAndModificationTime(
-        Path, std::chrono::system_clock::now());
+    int FD;
+    if (!sys::fs::openFileForReadWrite(Path, FD, sys::fs::CD_OpenExisting,
+                                       sys::fs::OF_None)) {
+      (void)sys::fs::setLastAccessAndModificationTime(
+          FD, std::chrono::system_clock::now());
+      sys::Process::SafelyCloseFileDescriptor(FD);
+    }
     return MemoryBuffer::getMemBufferCopy(Blob);
   }
 
@@ -325,8 +331,7 @@ private:
     CachePruningPolicy Policy;
     Policy.Interval = std::chrono::seconds(0);
     Policy.MaxSizeBytes = MaxSizeBytes;
-    if (Expected<bool> Pruned = pruneCache(Directory, Policy); !Pruned)
-      consumeError(Pruned.takeError());
+    (void)pruneCache(Directory, Policy);
   }
 
   std::string getPath(StringRef Key) const {
@@ -373,10 +378,6 @@ struct HeaderCallbacks : PreambleCallbacks {
                     SrcMgr::CharacteristicKind) override {
       IsReproducible &= File.has_value();
     }
-    void HasEmbed(SourceLocation, StringRef, bool,
-                  OptionalFileEntryRef File) override {
-      IsReproducible &= File.has_value();
-    }
   };
 
   std::unique_ptr<PPCallbacks> createPPCallbacks() override {
@@ -416,9 +417,9 @@ std::unique_ptr<MemoryBuffer> buildPCH(const CompilerInvocation &Invocation,
   std::string Log;
   raw_string_ostream LogStream(Log);
   bool LogDependsOnPCH = false;
-  DiagnosticOptions DiagOpts;
+  auto DiagOpts = makeIntrusiveRefCnt<DiagnosticOptions>();
   DiagnosticConsumer *Printer =
-      createLogPrinter(LogStream, DiagOpts, LogDependsOnPCH);
+      createLogPrinter(LogStream, *DiagOpts, LogDependsOnPCH);
   auto Diags = makeIntrusiveRefCnt<DiagnosticsEngine>(
       makeIntrusiveRefCnt<DiagnosticIDs>(), DiagOpts, Printer);
 
@@ -426,7 +427,7 @@ std::unique_ptr<MemoryBuffer> buildPCH(const CompilerInvocation &Invocation,
   HeaderCallbacks Callbacks;
   ErrorOr<PrecompiledPreamble> Preamble = PrecompiledPreamble::Build(
       Invocation, MainFile.get(),
-      PreambleBounds(/*Size=*/0, /*PreambleEndsAtStartOfLine=*/true), Diags,
+      PreambleBounds(/*Size=*/0, /*PreambleEndsAtStartOfLine=*/true), *Diags,
       VFS, std::make_shared<PCHContainerOperations>(), /*StoreInMemory=*/true,
       /*StoragePath=*/"", Callbacks);
   // A diagnostic located on the command line would be printed in another way
@@ -557,7 +558,8 @@ autopch::HeaderPCH autopch::getPCH(const CompilerInvocation &Invocation,
     bool IsComplete = true;
     for (const auto &Macro : Macros)
       if (StringRef Name = getMacroName(Macro.first);
-          llvm::binary_search(Parts.Identifiers, djbHash(Name)))
+          std::binary_search(Parts.Identifiers.begin(), Parts.Identifiers.end(),
+                             djbHash(Name)))
         IsComplete &= !PCHMacros.insert(Name).second;
     if (!IsComplete)
       continue;
