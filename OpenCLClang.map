@@ -4,6 +4,8 @@ global:
    CheckCompileOptions;
    CheckLinkOptions;
    Compile;
+   ConfigureAutoPCHDiskCache;
+   ConfigureAutoPCHMemoryCache;
    Link;
    GetKernelArgInfo;
  };
