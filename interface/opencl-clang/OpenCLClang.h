@@ -133,4 +133,42 @@ extern "C" CC_DLL_EXPORT int Compile(
     // optional outbound pointer to the compilation results
     Intel::OpenCL::ClangFE::IOCLFEBinaryResult **BinaryResult);
 
+//
+// Configures the on-disk cache of the automatic precompiled headers, which are
+// enabled per compilation by the --auto-pch option in OptionsEx and otherwise
+// cached in memory only. Call it before the first compilation: the precompiled
+// headers already in memory aren't written to a directory configured later,
+// and changing HeaderId makes them unreachable.
+// The files are only checked for corruption, so the directory must be writable
+// only by the users who are trusted by the ones compiling.
+// Params:
+//    Directory - cache directory, created if it doesn't exist; null or empty
+//    disables the on-disk cache
+//    MaxSizeBytes - size limit of the cache directory, 0 means 1 GiB; pruning
+//    also caps the cache at 75% of available filesystem space (free space plus
+//    current cache size) and removes files not accessed for 7 days
+//    HeaderId - optional identifier of the content of the in-memory headers
+//    that OptionsEx force-includes, e.g. their hash computed at build time;
+//    made part of the cache key instead of their content, which is hashed
+//    when HeaderId is null or empty. Applies to the in-memory cache too, also
+//    when Directory is null or empty
+// Returns:
+//    true if the configuration was applied, false if the directory can't be
+//    created, in which case the previous configuration is kept
+//
+extern "C" CC_DLL_EXPORT bool
+ConfigureAutoPCHDiskCache(const char *Directory,
+                          unsigned long long MaxSizeBytes,
+                          const char *HeaderId);
+
+//
+// Configures the in-memory cache of the automatic precompiled headers, which
+// is shared by the compilations of the process. When its size is over the
+// limit, the least recently used precompiled headers are dropped from it.
+// Params:
+//    MaxSizeBytes - size limit of the cache, 0 means 64 MiB
+//
+extern "C" CC_DLL_EXPORT void
+ConfigureAutoPCHMemoryCache(unsigned long long MaxSizeBytes);
+
 #endif // OPENCL_CLANG_OPENCLCLANG_H
