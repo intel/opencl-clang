@@ -15,20 +15,24 @@
 //===----------------------------------------------------------------------===//
 
 #include "opencl-clang/BinaryResult.h"
-#include "opencl-clang/Bitcode.h"
 #include "opencl-clang/Frontend.h"
 #include "opencl-clang/Options/OptionParser.h"
-#include "opencl-clang/SPIRV.h"
 
 #include "opencl-clang/OpenCLClang.h"
 
 #include "llvm/ADT/StringMap.h"
-#include "llvm/IR/LLVMContext.h"
 #include "llvm/Support/ManagedStatic.h"
 #include "llvm/Support/TargetSelect.h"
 
+#ifdef USE_PREBUILT_LLVM
+#include "LLVMSPIRVLib/LLVMSPIRVOpts.h"
+#else // USE_PREBUILT_LLVM
+#include "LLVMSPIRVOpts.h"
+#endif // USE_PREBUILT_LLVM
+
 #include <algorithm>
 #include <memory>
+#include <optional>
 
 #if defined _DEBUG
 #include <cstdlib>
@@ -41,84 +45,43 @@
 using namespace llvm;
 using namespace Intel::OpenCL::ClangFE;
 
-namespace {
-class Driver {
-public:
-  Driver(const char *OpenCLVersion);
-
-  Driver(const Driver &) = delete;
-  Driver &operator=(const Driver &) = delete;
-  Driver(Driver &&) = delete;
-  Driver &operator=(Driver &&) = delete;
-
-  bool setOptions(const char *Options, const char *OptionsEx);
-  bool compile(const char *ProgramSource, const char **InputHeaders,
-               unsigned NumInputHeaders, const char **InputHeadersNames,
-               IOCLFEBinaryResult **BinaryResult);
-
-private:
-  static void initializeLLVM();
-  static int initializeLLVMOnce();
-
-  static std::unique_ptr<LLVMContext> createLLVMContext();
-
-  SPIRV::TranslatorOpts getSPIRVTranslatorOpts() const;
-
-  // Serializes the module produced by the frontend into the requested output
-  // format: SPIR-V or LLVM bitcode.
-  Expected<SmallVector<char>>
-  emitOutput(Expected<std::unique_ptr<Module>> &&Module) const;
-
-  OptionParser OptionsParser;
-  std::unique_ptr<LLVMContext> Context;
-};
-} // namespace
+static SPIRV::TranslatorOpts
+getSPIRVTranslatorOpts(const CompileOptions &CompileOpts);
 
 // The LLVM libraries user is expected to call llvm_shutdown before the static
 // objects are destroyed, so it is registered with atexit. This function
 // mustn't be invoked from a static object constructor, from a DllMain function
 // (Windows specific), or from a function w\ __attribute__ ((constructor))
 // (Linux specific).
-void Driver::initializeLLVM() {
-  [[maybe_unused]] static int Init = initializeLLVMOnce();
+static void initializeLLVM() {
+  [[maybe_unused]] static int Init = [] {
+    atexit([]() { llvm::llvm_shutdown(); });
+    llvm::InitializeAllTargets();
+    llvm::InitializeAllAsmPrinters();
+    llvm::InitializeAllAsmParsers();
+    llvm::InitializeAllTargetMCs();
+    return 0;
+  }();
 }
 
-int Driver::initializeLLVMOnce() {
-  atexit([]() { llvm::llvm_shutdown(); });
-  llvm::InitializeAllTargets();
-  llvm::InitializeAllAsmPrinters();
-  llvm::InitializeAllAsmParsers();
-  llvm::InitializeAllTargetMCs();
-  return 0;
-}
-
-std::unique_ptr<LLVMContext> Driver::createLLVMContext() {
+static bool compile(CompileOptions &Opts, const char *ProgramSource,
+                    const char **InputHeaders, unsigned NumInputHeaders,
+                    const char **InputHeadersNames,
+                    IOCLFEBinaryResult **BinaryResult) {
   initializeLLVM();
-  return std::make_unique<LLVMContext>();
-}
 
-Driver::Driver(const char *OpenCLVersion)
-    : OptionsParser(OpenCLVersion), Context(createLLVMContext()) {}
-
-bool Driver::setOptions(const char *Options, const char *OptionsEx) {
-  return OptionsParser.process(Options, OptionsEx);
-}
-
-bool Driver::compile(const char *ProgramSource, const char **InputHeaders,
-                     unsigned NumInputHeaders, const char **InputHeadersNames,
-                     IOCLFEBinaryResult **BinaryResult) {
   bool Success = false;
 
   // Prepare the input for the frontend action.
   SmallVector<FrontendSource> Sources;
 
-  StringRef SourceName = OptionsParser.getSourceName();
+  StringRef SourceName = Opts.SourceName;
   Sources.emplace_back(ProgramSource, SourceName);
 
   for (unsigned I = 0; I < NumInputHeaders; ++I)
     Sources.emplace_back(InputHeaders[I], InputHeadersNames[I]);
 
-  auto &CCArgs = OptionsParser.getCCArgs();
+  auto &CCArgs = Opts.CCArgs;
   SmallVector<const char *> Args;
   Args.reserve(CCArgs.size());
   llvm::transform(CCArgs, std::back_inserter(Args),
@@ -130,11 +93,15 @@ bool Driver::compile(const char *ProgramSource, const char **InputHeaders,
   Result->setIRName(SourceName);
   Result->setResult(CL_COMPILE_PROGRAM_FAILURE);
 
-  // Run the Clang frontend and get the generated LLVM module.
-  auto FE = FrontendAction::get(*Context);
-  auto ExpectedOutput = emitOutput(FE->run(Input));
+  // Run the Clang frontend and serialize the generated LLVM module into the
+  // requested output format: SPIR-V or LLVM bitcode.
+  std::string Log;
+  std::optional<SPIRV::TranslatorOpts> SPIRVOpts;
+  if (Opts.EmitSPIRV)
+    SPIRVOpts = getSPIRVTranslatorOpts(Opts);
+  auto ExpectedOutput =
+      compileToOutput(Input, SPIRVOpts ? &*SPIRVOpts : nullptr, Log);
 
-  std::string Log = FE->getDiagnostics();
   if (ExpectedOutput) {
     Success = true;
     Result->setIRBuffer(std::move(*ExpectedOutput));
@@ -149,13 +116,6 @@ bool Driver::compile(const char *ProgramSource, const char **InputHeaders,
   if (BinaryResult)
     *BinaryResult = Result.release();
   return Success;
-}
-
-Expected<SmallVector<char>>
-Driver::emitOutput(Expected<std::unique_ptr<Module>> &&Module) const {
-  if (OptionsParser.hasEmitSPIRV())
-    return SPIRVWriterAction(getSPIRVTranslatorOpts()).run(std::move(Module));
-  return BCWriterAction().run(std::move(Module));
 }
 
 // Builds the SPIR-V extensions status map from the list of the extensions
@@ -200,17 +160,18 @@ getSPIRVExtStatus(ArrayRef<SmallString<64>> SPIRVExts) {
   return Map;
 }
 
-SPIRV::TranslatorOpts Driver::getSPIRVTranslatorOpts() const {
+static SPIRV::TranslatorOpts
+getSPIRVTranslatorOpts(const CompileOptions &CompileOpts) {
   SPIRV::TranslatorOpts::ExtensionsStatusMap SPIRVExtStatusMap;
-  if (OptionsParser.hasSPIRVExt())
-    SPIRVExtStatusMap = getSPIRVExtStatus(OptionsParser.getSPIRVExts());
+  if (CompileOpts.HasSPIRVExt)
+    SPIRVExtStatusMap = getSPIRVExtStatus(CompileOpts.SPIRVExts);
 
   SPIRV::TranslatorOpts Opts(SPIRV::VersionNumber::MaximumVersion,
                              SPIRVExtStatusMap);
 
-  if (!OptionsParser.hasSPIRVExt())
+  if (!CompileOpts.HasSPIRVExt)
     Opts.enableAllExtensions();
-  if (!OptionsParser.hasOptDisable())
+  if (!CompileOpts.OptDisable)
     Opts.setMemToRegEnabled(true);
   Opts.setPreserveOCLKernelArgTypeMetadataThroughString(true);
 
@@ -262,13 +223,12 @@ Compile(const char *ProgramSource, const char **InputHeaders,
     *BinaryResult = nullptr;
 
   try {
-    Driver TheDriver(OpenCLVersion);
-
-    if (!TheDriver.setOptions(Options, OptionsEx))
+    CompileOptions Opts;
+    if (!parseCompileOptions(Options, OptionsEx, OpenCLVersion, Opts))
       return CL_INVALID_BUILD_OPTIONS;
 
-    if (!TheDriver.compile(ProgramSource, InputHeaders, NumInputHeaders,
-                           InputHeadersNames, BinaryResult))
+    if (!compile(Opts, ProgramSource, InputHeaders, NumInputHeaders,
+                 InputHeadersNames, BinaryResult))
       return CL_COMPILE_PROGRAM_FAILURE;
   } catch (std::bad_alloc &) {
     return CL_OUT_OF_HOST_MEMORY;
@@ -281,8 +241,7 @@ extern "C" CC_DLL_EXPORT bool CheckCompileOptions(const char *Options,
                                                   char *UnknownOptions,
                                                   size_t UnknownOptionsSize) {
   try {
-    OptionParser Parser("200");
-    return Parser.check(Options, UnknownOptions, UnknownOptionsSize);
+    return checkCompileOptions(Options, UnknownOptions, UnknownOptionsSize);
   } catch (std::bad_alloc &) {
     if (UnknownOptions && UnknownOptionsSize > 0)
       std::fill_n(UnknownOptions, UnknownOptionsSize, '\0');

@@ -17,13 +17,17 @@
 #ifndef OPENCL_CLANG_FRONTEND_H
 #define OPENCL_CLANG_FRONTEND_H
 
-#include "opencl-clang/Action.h"
-
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
-#include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
+#include "llvm/Support/Error.h"
 
-#include <memory>
+#include <string>
+
+namespace SPIRV {
+class TranslatorOpts;
+} // namespace SPIRV
 
 struct FrontendSource {
   FrontendSource(const char *Data, const char *Filename)
@@ -40,21 +44,18 @@ struct FrontendInput {
   llvm::ArrayRef<const char *> Args;
 };
 
-class FrontendAction : public Action<FrontendAction, FrontendInput,
-                                     std::unique_ptr<llvm::Module>> {
-  using Base =
-      Action<FrontendAction, FrontendInput, std::unique_ptr<llvm::Module>>;
+/// Compiles \p Input and serializes the module: as SPIR-V if \p SPIRVOpts
+/// isn't null, as LLVM bitcode otherwise. The diagnostics are written to
+/// \p Log.
+llvm::Expected<llvm::SmallVector<char>>
+compileToOutput(const FrontendInput &Input,
+                const SPIRV::TranslatorOpts *SPIRVOpts, std::string &Log);
 
-public:
-  std::string &&getDiagnostics();
+/// Serializes \p M as LLVM bitcode.
+llvm::SmallVector<char> writeBitcode(const llvm::Module &M);
 
-  static std::unique_ptr<FrontendAction> get(llvm::LLVMContext &Ctx);
-
-protected:
-  friend Base;
-  llvm::Expected<OutputType> runImpl(InputType &&Input);
-
-  FrontendAction() = default;
-};
+/// Translates \p M to SPIR-V.
+llvm::Expected<llvm::SmallVector<char>>
+writeSPIRV(llvm::Module &M, const SPIRV::TranslatorOpts &Opts);
 
 #endif // OPENCL_CLANG_FRONTEND_H

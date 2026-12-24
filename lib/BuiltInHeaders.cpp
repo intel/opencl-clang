@@ -47,31 +47,14 @@ static void embedHeaders(IntrusiveRefCntPtr<vfs::InMemoryFileSystem> FS,
   }
 }
 
-const BuiltInHeaders &BuiltInHeaders::get() {
-  static const BuiltInHeaders Instance;
-  return Instance;
-}
+const char *getBuiltInHeadersPath() { return VFS_ROOT "opencl/"; }
 
-const char *BuiltInHeaders::getIncludePath() const {
-  return VFS_ROOT "opencl/";
-}
-
-IntrusiveRefCntPtr<vfs::InMemoryFileSystem>
-BuiltInHeaders::createOpenCLHeadersFS() const {
+IntrusiveRefCntPtr<vfs::InMemoryFileSystem> createBuiltInHeadersFS() {
   IntrusiveRefCntPtr<vfs::InMemoryFileSystem> FS(new vfs::InMemoryFileSystem);
-  StringRef Base = getIncludePath();
+  StringRef Base = getBuiltInHeadersPath();
 
   embedHeaders(FS, Base, opencl_headers_data, opencl_headers_filenames,
                opencl_headers_offsets, opencl_headers_sizes,
                opencl_headers_count);
   return FS;
-}
-
-IntrusiveRefCntPtr<vfs::OverlayFileSystem>
-BuiltInHeaders::getFileSystem() const {
-  auto OvlFS =
-      makeIntrusiveRefCnt<vfs::OverlayFileSystem>(vfs::getRealFileSystem());
-  auto OCLFS = createOpenCLHeadersFS();
-  OvlFS->pushOverlay(OCLFS.get());
-  return OvlFS;
 }
