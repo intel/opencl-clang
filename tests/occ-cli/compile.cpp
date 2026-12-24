@@ -23,12 +23,14 @@ to any intellectual property rights is granted herein.
 
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/CommandLine.h"
+#include "llvm/Support/Path.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <iostream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace llvm;
@@ -91,6 +93,49 @@ cl::opt<string> UnknownSize(
     cl::desc("Buffer size for unknown options in CheckCompileOptions, or "
              "'null' to pass a null buffer"),
     cl::cat(getOccCliCategory()));
+
+cl::opt<string>
+    AutoPCHCache("auto-pch-cache", cl::value_desc("dir"),
+                 cl::desc("Directory of the auto-PCH on-disk cache"),
+                 cl::cat(getOccCliCategory()));
+
+cl::opt<unsigned long long>
+    AutoPCHCacheSize("auto-pch-cache-size", cl::value_desc("n"),
+                     cl::desc("Size limit of the auto-PCH cache in bytes"),
+                     cl::cat(getOccCliCategory()));
+
+cl::opt<string> AutoPCHHeaderId("auto-pch-header-id", cl::value_desc("id"),
+                                cl::desc("Header id of the auto-PCH cache"),
+                                cl::cat(getOccCliCategory()));
+
+cl::list<string>
+    AutoPCHRuns("auto-pch-runs", cl::CommaSeparated, cl::value_desc("id"),
+                cl::desc("Compile once per id, each with the disk cache in "
+                         "<auto-pch-cache>/<i> and the header id <id>"),
+                cl::cat(getOccCliCategory()));
+
+cl::list<string> Headers("header", cl::value_desc("file"),
+                         cl::desc("Pass the file as an in-memory header"),
+                         cl::cat(getOccCliCategory()));
+
+cl::opt<unsigned long long>
+    AutoPCHMemory("auto-pch-memory", cl::value_desc("n"),
+                  cl::desc("Size limit of the auto-PCH in-memory cache in "
+                           "bytes"),
+                  cl::cat(getOccCliCategory()));
+
+cl::opt<unsigned> Repeat("repeat", cl::init(1), cl::value_desc("n"),
+                         cl::desc("Compile n times, writing the IR of "
+                                  "compilation i > 0 to <output>.<i>"),
+                         cl::cat(getOccCliCategory()));
+
+cl::opt<bool> Parallel("parallel",
+                       cl::desc("Run the repeated compilations in parallel"),
+                       cl::cat(getOccCliCategory()));
+
+cl::opt<bool> PrintLog("print-log",
+                       cl::desc("Print the build log also on success"),
+                       cl::cat(getOccCliCategory()));
 } // namespace
 
 int compile() {
@@ -170,10 +215,90 @@ int compile() {
          << string(30, '-') << endl;
   }
 
+  if (AutoPCHMemory)
+    ConfigureAutoPCHMemoryCache(AutoPCHMemory);
+
+  // With --auto-pch-runs, compilation i runs alone and configures the disk
+  // cache in <dir>/<i> with the header id i first, so <dir>/<i> gets a file
+  // if and only if it misses the in-memory cache.
+  unsigned repeat = max(1u, unsigned(Repeat));
+  unsigned threads = Parallel ? repeat : 1;
+  if (!AutoPCHRuns.empty()) {
+    if (AutoPCHCache.empty()) {
+      cerr << "--auto-pch-runs needs --auto-pch-cache" << endl;
+      return -1;
+    }
+    repeat = AutoPCHRuns.size();
+    threads = 1;
+  }
+
+  if ((!AutoPCHCache.empty() || !AutoPCHHeaderId.empty()) &&
+      AutoPCHRuns.empty() &&
+      !ConfigureAutoPCHDiskCache(AutoPCHCache.c_str(), AutoPCHCacheSize,
+                                 AutoPCHHeaderId.c_str())) {
+    cerr << "Failed to configure the auto-PCH cache " << AutoPCHCache << endl;
+    return -1;
+  }
+
+  // In-memory headers, named after the file names.
+  vector<string> headers(Headers.size()), header_names(Headers.size());
+  vector<const char *> header_ptrs, header_name_ptrs;
+  for (size_t i = 0; i < headers.size(); ++i) {
+    headers[i] = readFile(Headers[i]);
+    header_names[i] = sys::path::filename(Headers[i]).str();
+    header_ptrs.push_back(headers[i].c_str());
+    header_name_ptrs.push_back(header_names[i].c_str());
+  }
+
+  // Run the compilations, spread over the threads. The first one is reported
+  // below, the IR of the others is written to <output>.<n>.
+  vector<IOCLFEBinaryResult *> results(repeat, nullptr);
+  vector<int> errs(repeat, 0);
+  auto worker = [&](unsigned first) {
+    for (unsigned i = first; i < repeat; i += threads) {
+      if (!AutoPCHRuns.empty() &&
+          !ConfigureAutoPCHDiskCache(
+              (AutoPCHCache + "/" + to_string(i)).c_str(), AutoPCHCacheSize,
+              AutoPCHRuns[i].c_str())) {
+        errs[i] = -1;
+        continue;
+      }
+      errs[i] = Compile(cl_program_source.c_str(), header_ptrs.data(),
+                        (unsigned)header_ptrs.size(), header_name_ptrs.data(),
+                        NULL, 0, cl_options.c_str(), cl_optionsEx.c_str(),
+                        cl_version.c_str(), &results[i]);
+    }
+  };
+  vector<thread> workers;
+  for (unsigned t = 0; t < threads; ++t)
+    workers.emplace_back(worker, t);
+  for (auto &w : workers)
+    w.join();
+
+  for (unsigned i = 1; i < repeat; ++i) {
+    if (errs[i] != 0 || !results[i] || results[i]->GetIRSize() == 0) {
+      cerr << "ERROR: Compilation " << i << " failed" << endl;
+      return errs[i] ? errs[i] : -1;
+    }
+    if (PrintLog && results[i]->GetErrorLog())
+      cerr << results[i]->GetErrorLog() << endl;
+    if (!ir_file.empty() && ir_file != "-") {
+      string name = ir_file + "." + to_string(i);
+      FILE *f = fopen(name.c_str(), "wb");
+      if (!f) {
+        cerr << "Can't open " << name << ".\n";
+        return -1;
+      }
+      fwrite(results[i]->GetIR(), 1, results[i]->GetIRSize(), f);
+      fclose(f);
+    }
+    results[i]->Release();
+  }
+
   // optional outbound pointer to the compilation results
   unique_ptr<IOCLFEBinaryResult *> pBinaryResult(new IOCLFEBinaryResult *);
-  int err = Compile(cl_program_source.c_str(), NULL, 0, NULL, NULL, 0, cl_options.c_str(),
-    cl_optionsEx.c_str(), cl_version.c_str(), pBinaryResult.get());
+  *pBinaryResult = results[0];
+  int err = errs[0];
 
   if (err != 0) {
     if (verbose == 0) {
@@ -196,6 +321,9 @@ int compile() {
     cerr << static_cast<unsigned int>((*pBinaryResult)->GetIRSize()) << endl;
     return -1;
   }
+
+  if (PrintLog && (*pBinaryResult)->GetErrorLog())
+    cerr << (*pBinaryResult)->GetErrorLog() << endl;
 
   cout << "Kernel " << cl_file_path << " successfully compiled" << endl;
 

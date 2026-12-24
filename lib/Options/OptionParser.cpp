@@ -318,6 +318,11 @@ static bool handleOptionEx(StringRef Arg, CompileOptions &Opts) {
     return true;
   }
 
+  if (Opt == "auto-pch") {
+    Opts.AutoPCH = true;
+    return true;
+  }
+
   if (Opt.consume_front("spirv-ext=")) {
     // The last --spirv-ext= option overrides the previous ones.
     Opts.HasSPIRVExt = true;
