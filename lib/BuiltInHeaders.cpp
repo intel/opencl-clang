@@ -49,6 +49,10 @@ static void embedHeaders(IntrusiveRefCntPtr<vfs::InMemoryFileSystem> FS,
 
 const char *getBuiltInHeadersPath() { return VFS_ROOT "opencl/"; }
 
+ArrayRef<const char *> getBuiltInHeaderNames() {
+  return {opencl_headers_filenames, opencl_headers_count};
+}
+
 IntrusiveRefCntPtr<vfs::InMemoryFileSystem> createBuiltInHeadersFS() {
   IntrusiveRefCntPtr<vfs::InMemoryFileSystem> FS(new vfs::InMemoryFileSystem);
   StringRef Base = getBuiltInHeadersPath();
