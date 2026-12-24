@@ -117,7 +117,7 @@ StringRef getMacroName(StringRef Macro) {
 bool isPCHMacro(StringRef Name) {
   return Name.starts_with("cl_") || Name.starts_with("__opencl_c_") ||
          Name.starts_with("__OPENCL_") || Name == "__IMAGE_SUPPORT__" ||
-         Name == "__FAST_RELAXED_MATH__";
+         Name == "__FAST_RELAXED_MATH__" || Name.starts_with("__undef_");
 }
 
 std::string computeKey(CompilerInvocation &Invocation,
