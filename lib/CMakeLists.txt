@@ -6,6 +6,7 @@ add_subdirectory(Headers)
 #
 set(TARGET_INCLUDE_FILES
   ${CMAKE_CURRENT_SOURCE_DIR}/../interface/opencl-clang/OpenCLClang.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../include/opencl-clang/AutoPCH.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../include/opencl-clang/BinaryResult.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../include/opencl-clang/BuiltInHeaders.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../include/opencl-clang/Frontend.h
@@ -13,11 +14,33 @@ set(TARGET_INCLUDE_FILES
 )
 
 set(TARGET_SOURCE_FILES
+  AutoPCH.cpp
   BuiltInHeaders.cpp
   Driver.cpp
   Frontend.cpp
   Output.cpp
 )
+
+# The hash of the sources and of the embedded headers identifies the build in
+# the auto-PCH cache key.
+file(GLOB_RECURSE SOURCE_HASH_INPUTS CONFIGURE_DEPENDS
+  ${CMAKE_CURRENT_SOURCE_DIR}/*
+  ${CMAKE_CURRENT_SOURCE_DIR}/../include/*
+  ${CMAKE_CURRENT_SOURCE_DIR}/../interface/*)
+list(APPEND SOURCE_HASH_INPUTS ${OPENCL_HEADER_SOURCES})
+set(SOURCE_HASH_LIST ${CMAKE_CURRENT_BINARY_DIR}/SourceHashInputs.txt)
+set(SOURCE_HASH_CPP ${CMAKE_CURRENT_BINARY_DIR}/SourceHash.cpp)
+set(SOURCE_HASH_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/../cmake/modules/HashSources.cmake)
+string(REPLACE ";" "\n" SOURCE_HASH_LIST_CONTENT "${SOURCE_HASH_INPUTS}")
+file(WRITE ${SOURCE_HASH_LIST} "${SOURCE_HASH_LIST_CONTENT}\n")
+add_custom_command(
+  OUTPUT ${SOURCE_HASH_CPP}
+  COMMAND ${CMAKE_COMMAND} -DINPUTS=${SOURCE_HASH_LIST}
+          -DOUTPUT=${SOURCE_HASH_CPP} -P ${SOURCE_HASH_SCRIPT}
+  DEPENDS ${SOURCE_HASH_INPUTS} ${SOURCE_HASH_LIST} ${SOURCE_HASH_SCRIPT}
+  COMMENT "Hashing the opencl-clang sources"
+  VERBATIM)
+list(APPEND TARGET_SOURCE_FILES ${SOURCE_HASH_CPP})
 
 #
 # Resources
@@ -70,6 +93,10 @@ if(NOT LLVMSPIRVLib IN_LIST LLVM_AVAILABLE_LIBS OR (USE_PREBUILT_LLVM AND LLVM_L
 endif()
 
 set(LLVM_REQUIRES_EH ON)
+
+# LLVM_REQUIRES_EH turns on RTTI, but the typeinfo of the clang classes that
+# the auto-PCH code derives from is only available if LLVM is built with RTTI.
+use_rtti(FALSE)
 
 # Option parsing library. It needs the include directories and the compile
 # flags set up above, so it must be added after them.

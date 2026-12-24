@@ -25,4 +25,5 @@ target_include_directories(${TARGET_NAME} PRIVATE
   ${LLVM_INCLUDE_DIRS}
 )
 
-target_link_libraries(${TARGET_NAME} PRIVATE ${OPENCL_CLANG_LIBRARY_NAME})
+find_package(Threads REQUIRED)
+target_link_libraries(${TARGET_NAME} PRIVATE ${OPENCL_CLANG_LIBRARY_NAME} Threads::Threads)
